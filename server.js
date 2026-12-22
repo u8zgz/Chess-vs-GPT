@@ -11,7 +11,6 @@ try {
   console.error('Failed to load @se-oss/stockfish:', err.message);
 }
 
-let engineInstance = null;
 let engineReadyPromise = null;
 
 async function getEngine() {
@@ -20,7 +19,6 @@ async function getEngine() {
     engineReadyPromise = (async () => {
       const eng = new StockfishClass();
       await eng.waitReady();
-      engineInstance = eng;
       return eng;
     })().catch((err) => {
       console.error('Stockfish init error:', err.message);
@@ -54,7 +52,7 @@ function parseAsciiBoard(boardAscii) {
   return rows;
 }
 
-function gridToBlackFen(grid) {
+function gridToBlackFen(grid, historyLen = 0) {
   const fenRows = [];
   for (let r = 0; r < 8; r++) {
     let empty = 0;
@@ -74,7 +72,16 @@ function gridToBlackFen(grid) {
     if (empty > 0) rowStr += String(empty);
     fenRows.push(rowStr);
   }
-  return `${fenRows.join('/')} b - - 0 1`;
+
+  let castling = '';
+  if (grid[7][4] === 'K' && grid[7][7] === 'R') castling += 'K';
+  if (grid[7][4] === 'K' && grid[7][0] === 'R') castling += 'Q';
+  if (grid[0][4] === 'k' && grid[0][7] === 'r') castling += 'k';
+  if (grid[0][4] === 'k' && grid[0][0] === 'r') castling += 'q';
+  if (!castling) castling = '-';
+
+  const fullmove = Math.max(1, Math.floor(historyLen / 2) + 1);
+  return `${fenRows.join('/')} b ${castling} - 0 ${fullmove}`;
 }
 
 function isWhitePiece(p) {
@@ -210,9 +217,12 @@ function pickFallbackBlackMove(grid) {
 }
 
 const server = http.createServer(async (req, res) => {
-  if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
+  if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/index.html'))) {
     const html = fs.readFileSync(path.join(__dirname, 'index.html'));
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
     res.end(html);
     return;
   }
@@ -222,18 +232,20 @@ const server = http.createServer(async (req, res) => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
       let grid = Array(8).fill(null).map(() => Array(8).fill(''));
+      let history = [];
       try {
         const parsedBody = JSON.parse(body || '{}');
+        history = Array.isArray(parsedBody.history) ? parsedBody.history : [];
         grid = parseAsciiBoard(parsedBody.boardAscii || '');
 
         const legalMoves = generateLegalBlackMoves(grid);
         if (legalMoves.length === 0) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
           res.end(JSON.stringify({ move: '', comment: 'No legal moves for Black.', noLegalMoves: true }));
           return;
         }
 
-        const fen = gridToBlackFen(grid);
+        const fen = gridToBlackFen(grid, history.length);
         const engine = await getEngine();
 
         if (engine) {
@@ -242,19 +254,19 @@ const server = http.createServer(async (req, res) => {
           const matchedLegal = legalMoves.find(m => m.move === rawMove);
 
           if (matchedLegal) {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             res.end(JSON.stringify({ move: matchedLegal.move, comment: 'Stockfish 17.1 (Depth 15)' }));
             return;
           }
         }
 
         const fallback = pickFallbackBlackMove(grid);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify(fallback || { move: legalMoves[0].move, comment: 'Fallback move' }));
       } catch (err) {
         console.error('Move error:', err.message);
         const fallback = pickFallbackBlackMove(grid);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify(fallback || { move: '', comment: 'Fallback move' }));
       }
     });
