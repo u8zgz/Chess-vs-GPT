@@ -9,16 +9,18 @@ const AI_MODELS_URL = process.env.AI_MODELS_URL || 'https://api.groq.com/openai/
 
 let cachedModel = process.env.AI_MODEL || '';
 
-const STRONG_BLACK_CANDIDATES = [
-  { move: 'e7e5', comment: 'Contesting the center right away.' },
-  { move: 'c7c5', comment: 'Fighting for central control.' },
-  { move: 'g8f6', comment: 'Developing the knight toward active squares.' },
-  { move: 'd7d5', comment: 'Challenging White in the center.' },
-  { move: 'b8c6', comment: 'Developing a piece and eyeing central squares.' },
-  { move: 'e7e6', comment: 'Solid central structure.' },
-  { move: 'f8c5', comment: 'Activating the bishop toward f2.' },
-  { move: 'd8f6', comment: 'Centralizing pressure.' }
+const PREFERRED_MODELS = [
+  'llama-3.3-70b-versatile',
+  'qwen/qwen3-32b',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'llama-3.1-8b-instant'
 ];
+
+const PIECE_VALUES = {
+  p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000,
+  P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000
+};
 
 function parseAsciiBoard(boardAscii) {
   const rows = Array(8).fill(null).map(() => Array(8).fill(''));
@@ -37,11 +39,6 @@ function parseAsciiBoard(boardAscii) {
   }
   return rows;
 }
-
-const PIECE_VALUES = {
-  p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000,
-  P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000
-};
 
 function isWhitePiece(p) {
   return Boolean(p && p === p.toUpperCase());
@@ -78,8 +75,7 @@ function pathClearGrid(grid, fr, fc, tr, tc) {
 
 function canPieceAttackSquare(grid, fr, fc, tr, tc) {
   const p = grid[fr][fc];
-  if (!p) return false;
-  if (fr === tr && fc === tc) return false;
+  if (!p || (fr === tr && fc === tc)) return false;
   const dr = tr - fr;
   const dc = tc - fc;
   const absR = Math.abs(dr);
@@ -90,21 +86,11 @@ function canPieceAttackSquare(grid, fr, fc, tr, tc) {
     const dir = isWhitePiece(p) ? -1 : 1;
     return dr === dir && absC === 1;
   }
-  if (lower === 'n') {
-    return (absR === 2 && absC === 1) || (absR === 1 && absC === 2);
-  }
-  if (lower === 'b') {
-    return absR === absC && pathClearGrid(grid, fr, fc, tr, tc);
-  }
-  if (lower === 'r') {
-    return (dr === 0 || dc === 0) && pathClearGrid(grid, fr, fc, tr, tc);
-  }
-  if (lower === 'q') {
-    return ((absR === absC) || dr === 0 || dc === 0) && pathClearGrid(grid, fr, fc, tr, tc);
-  }
-  if (lower === 'k') {
-    return absR <= 1 && absC <= 1;
-  }
+  if (lower === 'n') return (absR === 2 && absC === 1) || (absR === 1 && absC === 2);
+  if (lower === 'b') return absR === absC && pathClearGrid(grid, fr, fc, tr, tc);
+  if (lower === 'r') return (dr === 0 || dc === 0) && pathClearGrid(grid, fr, fc, tr, tc);
+  if (lower === 'q') return ((absR === absC) || dr === 0 || dc === 0) && pathClearGrid(grid, fr, fc, tr, tc);
+  if (lower === 'k') return absR <= 1 && absC <= 1;
   return false;
 }
 
@@ -227,7 +213,7 @@ function pickBestLocalBlackMove(grid, recentHistory = []) {
     }
   }
 
-  return best ? { move: best.move, comment: 'Playing the strongest available move.' } : null;
+  return best ? { move: best.move, comment: 'Strong move selected.' } : null;
 }
 
 async function resolveModel() {
@@ -241,16 +227,23 @@ async function resolveModel() {
     if (!res.ok) return null;
     const data = await res.json();
     const models = Array.isArray(data?.data) ? data.data : [];
-    const chatModel = models.find(m =>
-      m &&
-      typeof m.id === 'string' &&
-      !m.id.includes('whisper') &&
-      !m.id.includes('guard') &&
-      !m.id.includes('tts') &&
-      !m.id.includes('orpheus')
+    const availableIds = models.map(m => m?.id).filter(Boolean);
+
+    for (const preferred of PREFERRED_MODELS) {
+      if (availableIds.includes(preferred)) {
+        cachedModel = preferred;
+        return cachedModel;
+      }
+    }
+
+    const chatModel = availableIds.find(id =>
+      !id.includes('whisper') &&
+      !id.includes('guard') &&
+      !id.includes('tts') &&
+      !id.includes('orpheus')
     );
-    if (chatModel?.id) {
-      cachedModel = chatModel.id;
+    if (chatModel) {
+      cachedModel = chatModel;
       return cachedModel;
     }
   } catch (_) {}
@@ -288,14 +281,14 @@ const server = http.createServer(async (req, res) => {
 
         if (!API_KEY) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || STRONG_BLACK_CANDIDATES[0]));
+          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
           return;
         }
 
         const model = await resolveModel();
         if (!model) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || STRONG_BLACK_CANDIDATES[0]));
+          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
           return;
         }
 
@@ -308,14 +301,12 @@ const server = http.createServer(async (req, res) => {
           },
           body: JSON.stringify({
             model,
-            temperature: 0.25,
+            temperature: 0.2,
             messages: [
               {
                 role: 'system',
                 content:
-                  'You are playing Black in chess and must always choose the strongest, most accurate move. ' +
-                  'Prefer capturing high-value pieces, controlling the center, defending attacked pieces, and delivering check or checkmate. ' +
-                  'Do not repeat recent moves unless clearly best. ' +
+                  'You are playing Black in chess and must always choose the strongest move. ' +
                   'Reply strictly with JSON: {"move":"e7e5","comment":"short reason"}.'
               },
               {
@@ -332,7 +323,7 @@ const server = http.createServer(async (req, res) => {
         const data = await apiRes.json();
         if (!apiRes.ok) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || STRONG_BLACK_CANDIDATES[0]));
+          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
           return;
         }
 
@@ -352,26 +343,18 @@ const server = http.createServer(async (req, res) => {
         }
 
         const matchedLegal = legalMoves.find(m => m.move === move);
-        if (!matchedLegal || (recentHistory.slice(-2).some(h => h.includes(move)) && legalMoves.length > 1)) {
+        if (!matchedLegal) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong continuation.' }));
-          return;
-        }
-
-        const fromRC = coordToRC(move.slice(0, 2));
-        const toRC = coordToRC(move.slice(2, 4));
-        if (fromRC && toRC && grid[fromRC.r][fromRC.c] === '' && localBest) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest));
+          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
           return;
         }
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ move, comment: comment || 'Strongest move selected.' }));
+        res.end(JSON.stringify({ move, comment: comment || 'Strong move.' }));
       } catch (err) {
-        const fallback = pickBestLocalBlackMove(grid, recentHistory) || STRONG_BLACK_CANDIDATES[0];
+        const fallback = pickBestLocalBlackMove(grid, recentHistory);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(fallback));
+        res.end(JSON.stringify(fallback || { move: 'e7e5', comment: 'Strong move.' }));
       }
     });
     return;
