@@ -58,9 +58,10 @@ async function askChessApi(fen) {
   const res = await fetch('https://chess-api.com/v1', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(3500),
     body: JSON.stringify({
       fen,
-      depth: 18,          // Max depth (approx. 2750 Elo)
+      depth: 15,
       maxThinkingTime: 100
     })
   });
@@ -72,21 +73,20 @@ async function askChessApi(fen) {
   }
   return {
     move,
-    comment: `Stockfish 19 (Depth ${data.depth || 18}, eval ${data.eval ?? 0})`
+    comment: `Stockfish (Depth ${data.depth || 15}, eval ${data.eval ?? 0})`
   };
 }
 
 async function askStockfishOnline(fen) {
-  const url = `https://stockfish.online/api/s/v2.php?fen=${encodeURIComponent(fen)}&depth=15`;
-  const res = await fetch(url);
+  const url = `https://stockfish.online/api/s/v2.php?fen=${encodeURIComponent(fen)}&depth=13`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
   if (!res.ok) throw new Error(`stockfish.online HTTP ${res.status}`);
   const data = await res.json();
-  // bestmove looks like "bestmove e7e5 ponder ..."
   const match = String(data?.bestmove || '').match(/bestmove\s+([a-h][1-8][a-h][1-8])/i);
   if (!match) throw new Error('Invalid move from stockfish.online');
   return {
     move: match[1].toLowerCase(),
-    comment: `Stockfish Online (Depth 15, eval ${data.evaluation ?? 0})`
+    comment: `Stockfish Online (Depth 13, eval ${data.evaluation ?? 0})`
   };
 }
 
@@ -125,8 +125,8 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify(backupResult));
       } catch (err) {
         console.error('All Stockfish APIs failed:', err.message);
-        res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ move: '', comment: 'Stockfish API error' }));
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ move: '', comment: 'Engine timeout/error' }));
       }
     });
     return;
