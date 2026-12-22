@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Chess.gemini — Mobile Ready (Illegal AI Moves Allowed)</title>
+  <title>Chess.ai — Mobile Ready (Illegal AI Moves Allowed)</title>
   <style>
     :root {
       --sq-size: min(11.2vw, 64px);
@@ -26,7 +26,6 @@
       min-height: 100vh;
     }
 
-    /* Sidebar */
     .sidebar {
       width: 180px;
       background-color: #262522;
@@ -58,7 +57,6 @@
       color: #fff;
     }
 
-    /* Main Layout */
     .main {
       flex: 1;
       display: flex;
@@ -69,7 +67,6 @@
       flex-wrap: wrap;
     }
 
-    /* Board Column */
     .board-column {
       display: flex;
       flex-direction: column;
@@ -102,7 +99,7 @@
       font-size: 18px;
       flex-shrink: 0;
     }
-    .avatar.ai { background: #1a73e8; }
+    .avatar.ai { background: #10a37f; }
     .status-pill {
       font-size: 11px;
       padding: 3px 8px;
@@ -112,7 +109,6 @@
       white-space: nowrap;
     }
 
-    /* Board Wrapper + Animation Layer */
     .board-stage {
       position: relative;
       width: calc(var(--sq-size) * 8);
@@ -184,7 +180,6 @@
     .light .coord-rank, .light .coord-file { color: var(--dark-sq); }
     .dark .coord-rank, .dark .coord-file { color: var(--light-sq); }
 
-    /* Animated Floating Piece */
     .flying-piece {
       position: absolute;
       width: var(--sq-size);
@@ -203,7 +198,6 @@
       height: 88%;
     }
 
-    /* Right Control Panel */
     .panel {
       width: min(100%, 340px);
       min-height: 460px;
@@ -249,7 +243,6 @@
     }
     .btn-secondary:hover { background: #4c4a46; }
 
-    /* Move Log */
     .log-box {
       flex: 1;
       min-height: 200px;
@@ -297,7 +290,6 @@
       padding: 0 6px 2px;
     }
 
-    /* Mobile Layout */
     @media (max-width: 760px) {
       body { flex-direction: column; }
       .sidebar {
@@ -326,7 +318,7 @@
 <body>
 
   <aside class="sidebar">
-    <div class="logo"><span>Chess</span>.gemini</div>
+    <div class="logo"><span>Chess</span>.ai</div>
     <div style="display:flex; gap:4px;">
       <div class="nav-item active">Play</div>
       <div class="nav-item">Rules</div>
@@ -338,8 +330,8 @@
     <div class="board-column">
       <div class="player-bar">
         <div class="player-info">
-          <div class="avatar ai">✦</div>
-          <span>Gemini (Black)</span>
+          <div class="avatar ai">🤖</div>
+          <span>AI Opponent (Black)</span>
         </div>
         <span class="status-pill" id="aiStatus">Waiting</span>
       </div>
@@ -358,8 +350,8 @@
     </div>
 
     <div class="panel">
-      <h2>Play vs Gemini</h2>
-      <div class="subtitle">API key loaded automatically from server environment</div>
+      <h2>Play vs AI</h2>
+      <div class="subtitle">Key read automatically from GEMINI_API_KEY env var</div>
 
       <button class="btn-play" id="playBtn">Play</button>
       <button class="btn-secondary" id="resetBtn">Reset Board</button>
@@ -367,15 +359,14 @@
       <div class="log-box" id="moveLog">
         <div style="color:#999; text-align:center; margin-top:20px; line-height:1.45;">
           Tap <strong>Play</strong> to start.<br/>
-          White follows standard chess rules (en passant, castling, promotion).<br/>
-          Gemini's illegal moves are always allowed.
+          White supports en passant, castling & promotion.<br/>
+          Black's illegal moves are always allowed.
         </div>
       </div>
     </div>
   </main>
 
   <script>
-    // High-resolution vector chess pieces (Chess.com / Lichess cburnett style)
     const PIECE_URLS = {
       K: 'https://upload.wikimedia.org/wikipedia/commons/4/42/Chess_klt45.svg',
       Q: 'https://upload.wikimedia.org/wikipedia/commons/1/15/Chess_qlt45.svg',
@@ -436,15 +427,11 @@
           const isLight = (r + c) % 2 === 0;
           sq.className = 'square ' + (isLight ? 'light' : 'dark');
 
-          if (selected && selected.r === r && selected.c === c) {
-            sq.classList.add('selected');
-          }
+          if (selected && selected.r === r && selected.c === c) sq.classList.add('selected');
           if (lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c))) {
             sq.classList.add('last-move');
           }
-          if (legalHints.some(h => h.r === r && h.c === c)) {
-            sq.classList.add('hint-dot');
-          }
+          if (legalHints.some(h => h.r === r && h.c === c)) sq.classList.add('hint-dot');
 
           if (c === 0) {
             const rank = document.createElement('span');
@@ -651,7 +638,7 @@
         moveHistory.push(`White: ${fromCoord}${toCoord}`);
         addLog(`You: ${fromCoord} → ${toCoord}`, false, '', tag);
         renderBoard();
-        triggerGemini();
+        triggerAI();
       });
     }
 
@@ -670,11 +657,11 @@
       return false;
     }
 
-    async function triggerGemini() {
+    async function triggerAI() {
       const aiStatus = document.getElementById('aiStatus');
       const turnStatus = document.getElementById('turnStatus');
       aiStatus.textContent = 'Thinking...';
-      turnStatus.textContent = "Gemini's turn";
+      turnStatus.textContent = "AI's turn";
 
       let moveStr = '';
       let note = '';
@@ -711,7 +698,7 @@
           if (piece === 'p' && to.r === 7) board[to.r][to.c] = 'q';
           lastMove = { fr: from.r, fc: from.c, tr: to.r, tc: to.c };
           moveHistory.push(`Black: ${moveStr}`);
-          addLog(`Gemini: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, illegal, note);
+          addLog(`AI: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, illegal, note);
           isAnimating = false;
           aiStatus.textContent = 'Waiting';
           turnStatus.textContent = 'Your turn (White)';
@@ -719,7 +706,7 @@
           renderBoard();
         });
       } else {
-        addLog(`Gemini tried: "${moveStr}"`, true, note);
+        addLog(`AI tried: "${moveStr}"`, true, note);
         aiStatus.textContent = 'Waiting';
         turnStatus.textContent = 'Your turn (White)';
         playerTurn = true;
