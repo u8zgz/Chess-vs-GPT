@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Chess.com Style vs Strong AI — Check, Checkmate & Promotion</title>
+  <title>Play — Chess.com Style</title>
   <style>
     :root {
       --sq-size: min(11.2vw, 64px);
@@ -129,6 +129,7 @@
       border-radius: 4px;
       overflow: hidden;
       user-select: none;
+      touch-action: none;
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
       transform: translateZ(0);
     }
@@ -202,7 +203,6 @@
     .light .coord-rank, .light .coord-file { color: var(--dark-sq); }
     .dark .coord-rank, .dark .coord-file { color: var(--light-sq); }
 
-    /* Chess.com-style slower glide */
     .flying-piece {
       position: absolute;
       top: 0;
@@ -218,12 +218,16 @@
       will-change: transform;
       filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.32));
     }
+    .flying-piece.dragging {
+      transition: none;
+      z-index: 30;
+      filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.4));
+    }
     .flying-piece img {
       width: 90%;
       height: 90%;
     }
 
-    /* Check / Win Banner */
     .game-banner {
       display: none;
       padding: 8px 12px;
@@ -245,7 +249,6 @@
       color: #c8f09c;
     }
 
-    /* Promotion Choice Modal */
     .promo-overlay {
       position: fixed;
       inset: 0;
@@ -310,7 +313,7 @@
       gap: 12px;
     }
     .panel h2 {
-      font-size: 19px;
+      font-size: 20px;
       text-align: center;
     }
     .subtitle {
@@ -432,7 +435,7 @@
       <div class="player-bar">
         <div class="player-info">
           <div class="avatar ai">🤖</div>
-          <span>AI Opponent (Black)</span>
+          <span>Opponent (Black)</span>
         </div>
         <span class="status-pill" id="aiStatus">Waiting</span>
       </div>
@@ -453,8 +456,8 @@
     </div>
 
     <div class="panel">
-      <h2>Play vs Strong AI</h2>
-      <div class="subtitle">Auto-configured via GEMINI_API_KEY</div>
+      <h2>Play</h2>
+      <div class="subtitle">Tap or drag pieces to move</div>
 
       <button class="btn-play" id="playBtn">Play</button>
       <button class="btn-secondary" id="resetBtn">Reset Board</button>
@@ -469,7 +472,6 @@
     </div>
   </main>
 
-  <!-- Pawn Promotion Modal -->
   <div class="promo-overlay" id="promoModal">
     <div class="promo-box">
       <div class="promo-title">Choose promotion piece</div>
@@ -513,6 +515,7 @@
     let moveHistory = [];
     let enPassantTarget = null;
     let castlingRights = { wk: true, wq: true };
+    let dragState = null;
 
     function createBoardOnce() {
       const boardEl = document.getElementById('board');
@@ -544,7 +547,7 @@
           img.style.display = 'none';
           sq.appendChild(img);
 
-          sq.onclick = () => onSquareClick(r, c);
+          sq.addEventListener('pointerdown', (e) => onSquarePointerDown(e, r, c));
           boardEl.appendChild(sq);
           rowEls.push({ sq, img });
         }
@@ -572,6 +575,7 @@
       playerTurn = true;
       isAnimating = false;
       gameOver = false;
+      dragState = null;
       pendingPromotion = null;
       document.getElementById('promoModal').classList.remove('open');
       setBanner('', '');
@@ -763,20 +767,6 @@
       return rawType;
     }
 
-    function hasAnyLegalWhiteMove() {
-      for (let fr = 0; fr < 8; fr++) {
-        for (let fc = 0; fc < 8; fc++) {
-          if (!isWhite(board[fr][fc])) continue;
-          for (let tr = 0; tr < 8; tr++) {
-            for (let tc = 0; tc < 8; tc++) {
-              if (getLegalWhiteMoveType(fr, fc, tr, tc)) return true;
-            }
-          }
-        }
-      }
-      return false;
-    }
-
     function computeLegalHints(r, c) {
       const hints = [];
       for (let tr = 0; tr < 8; tr++) {
@@ -797,7 +787,7 @@
         turnPill.className = 'status-pill alert';
         setBanner('check', 'You are in CHECK! You must block the attack or move your King.');
       } else if (gameActive) {
-        turnPill.textContent = playerTurn ? 'Your turn (White)' : "AI's turn";
+        turnPill.textContent = playerTurn ? 'Your turn (White)' : "Opponent's turn";
         turnPill.className = 'status-pill';
         setBanner('', '');
       }
@@ -807,7 +797,6 @@
       const blackInCheck = isKingInCheckOn(board, false);
       if (!blackInCheck) return false;
 
-      // Check if Black has any square that can escape check or any piece that can capture/block
       let anyEscapeOrBlock = false;
       for (let fr = 0; fr < 8; fr++) {
         for (let fc = 0; fc < 8; fc++) {
@@ -870,6 +859,7 @@
             (isHint ? ' hint-dot' : '');
 
           const piece = board[r][c];
+          const isDraggedOrigin = dragState && dragState.fr === r && dragState.fc === c && dragState.moved;
           if (piece) {
             const targetSrc = PIECE_URLS[piece];
             if (img.dataset.src !== targetSrc) {
@@ -877,7 +867,7 @@
               img.dataset.src = targetSrc;
               img.alt = piece;
             }
-            img.classList.remove('hidden-piece');
+            img.classList.toggle('hidden-piece', Boolean(isDraggedOrigin));
             img.style.display = 'block';
           } else {
             img.style.display = 'none';
@@ -938,38 +928,14 @@
       }
 
       if (isKingInCheckOn(board, false)) {
-        setBanner('check', 'Check! AI is responding...');
+        setBanner('check', 'Check! Opponent is responding...');
       }
 
       triggerAI();
     }
 
-    function onSquareClick(r, c) {
-      if (!gameActive || gameOver || !playerTurn || isAnimating || pendingPromotion) return;
-
-      const clickedPiece = board[r][c];
-      if (!selected) {
-        if (isWhite(clickedPiece)) {
-          selected = { r, c };
-          legalHints = computeLegalHints(r, c);
-          renderBoard();
-        }
-        return;
-      }
-      if (selected.r === r && selected.c === c) {
-        selected = null;
-        legalHints = [];
-        renderBoard();
-        return;
-      }
-      if (isWhite(clickedPiece)) {
-        selected = { r, c };
-        legalHints = computeLegalHints(r, c);
-        renderBoard();
-        return;
-      }
-
-      const moveType = getLegalWhiteMoveType(selected.r, selected.c, r, c);
+    function attemptWhiteMove(fr, fc, r, c, skipGlide = false) {
+      const moveType = getLegalWhiteMoveType(fr, fc, r, c);
       if (!moveType) {
         const inCheck = isKingInCheckOn(board, true);
         addLog(
@@ -978,11 +944,9 @@
             : 'Illegal move — choose a legal move',
           true
         );
-        return;
+        return false;
       }
 
-      const fr = selected.r;
-      const fc = selected.c;
       const movedPiece = board[fr][fc];
       const fromCoord = rcToCoord(fr, fc);
       const toCoord = rcToCoord(r, c);
@@ -993,7 +957,7 @@
       playerTurn = false;
       renderBoard();
 
-      animatePieceMove(fr, fc, r, c, movedPiece, () => {
+      const applyAfterFlight = () => {
         if (moveType === 'promote') {
           enPassantTarget = null;
           board[r][c] = movedPiece;
@@ -1014,8 +978,111 @@
         else if (moveType === 'castle-k' || moveType === 'castle-q') tag = 'CASTLE';
 
         finishPlayerTurn(fr, fc, r, c, fromCoord, toCoord, tag);
-      });
+      };
+
+      if (skipGlide) {
+        applyAfterFlight();
+      } else {
+        animatePieceMove(fr, fc, r, c, movedPiece, applyAfterFlight);
+      }
+      return true;
     }
+
+    function getSquareFromClientPoint(clientX, clientY) {
+      const stage = document.getElementById('boardStage');
+      const rect = stage.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
+      const c = Math.floor((x / rect.width) * 8);
+      const r = Math.floor((y / rect.height) * 8);
+      if (r < 0 || r > 7 || c < 0 || c > 7) return null;
+      return { r, c };
+    }
+
+    function onSquarePointerDown(e, r, c) {
+      if (!gameActive || gameOver || !playerTurn || isAnimating || pendingPromotion) return;
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+
+      const clickedPiece = board[r][c];
+
+      // If a White piece is already selected and user taps another square to move
+      if (selected && !(selected.r === r && selected.c === c) && !isWhite(clickedPiece)) {
+        attemptWhiteMove(selected.r, selected.c, r, c, false);
+        return;
+      }
+
+      if (isWhite(clickedPiece)) {
+        if (selected && selected.r === r && selected.c === c) {
+          selected = null;
+          legalHints = [];
+          renderBoard();
+          return;
+        }
+        selected = { r, c };
+        legalHints = computeLegalHints(r, c);
+        renderBoard();
+
+        const stage = document.getElementById('boardStage');
+        const rect = stage.getBoundingClientRect();
+        const sqSize = rect.width / 8;
+
+        dragState = {
+          fr: r,
+          fc: c,
+          piece: clickedPiece,
+          startX: e.clientX,
+          startY: e.clientY,
+          sqSize,
+          rect,
+          moved: false,
+          flyer: null
+        };
+      }
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragState) return;
+      const dx = e.clientX - dragState.startX;
+      const dy = e.clientY - dragState.startY;
+      if (!dragState.moved && Math.hypot(dx, dy) > 6) {
+        dragState.moved = true;
+        const stage = document.getElementById('boardStage');
+        const flyer = document.createElement('div');
+        flyer.className = 'flying-piece dragging';
+        const img = document.createElement('img');
+        img.src = PIECE_URLS[dragState.piece];
+        flyer.appendChild(img);
+        stage.appendChild(flyer);
+        dragState.flyer = flyer;
+        renderBoard();
+      }
+      if (dragState.moved && dragState.flyer) {
+        const rect = document.getElementById('boardStage').getBoundingClientRect();
+        const x = e.clientX - rect.left - dragState.sqSize / 2;
+        const y = e.clientY - rect.top - dragState.sqSize / 2;
+        dragState.flyer.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (!dragState) return;
+      const current = dragState;
+      dragState = null;
+
+      if (current.flyer) {
+        current.flyer.remove();
+      }
+
+      if (current.moved) {
+        const dropSq = getSquareFromClientPoint(e.clientX, e.clientY);
+        if (dropSq && !(dropSq.r === current.fr && dropSq.c === current.fc)) {
+          attemptWhiteMove(current.fr, current.fc, dropSq.r, dropSq.c, true);
+          return;
+        }
+        renderBoard();
+      }
+    });
 
     document.querySelectorAll('.promo-btn').forEach(btn => {
       btn.onclick = () => {
@@ -1038,7 +1105,7 @@
       const aiStatus = document.getElementById('aiStatus');
       const turnStatus = document.getElementById('turnStatus');
       aiStatus.textContent = 'Thinking...';
-      turnStatus.textContent = "AI's turn";
+      turnStatus.textContent = "Opponent's turn";
 
       let moveStr = '';
       let note = '';
@@ -1055,7 +1122,7 @@
           gameActive = false;
           aiStatus.textContent = 'Checkmated';
           turnStatus.textContent = 'Victory by Checkmate!';
-          turnPillClass = 'status-pill win';
+          turnStatus.className = 'status-pill win';
           setBanner('win', 'Checkmate! You win the game!');
           addLog('Checkmate — You win!', false, '', 'WIN');
           return;
@@ -1078,7 +1145,7 @@
           board[from.r][from.c] = '';
           lastMove = { fr: from.r, fc: from.c, tr: to.r, tc: to.c };
           moveHistory.push(`Black: ${moveStr}`);
-          addLog(`AI: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, false, note);
+          addLog(`Opponent: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, false, note);
           isAnimating = false;
           aiStatus.textContent = 'Waiting';
           playerTurn = true;
