@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Chess.com Style vs AI — Promotion & Smooth Board</title>
+  <title>Chess.com Style vs Strong AI — Check, Checkmate & Promotion</title>
   <style>
     :root {
       --sq-size: min(11.2vw, 64px);
@@ -11,6 +11,7 @@
       --dark-sq: #779556;
       --last-move-light: #f5f682;
       --last-move-dark: #b9ca43;
+      --check-sq: #eb6150;
     }
 
     * {
@@ -110,6 +111,16 @@
       color: #ddd;
       white-space: nowrap;
     }
+    .status-pill.alert {
+      background: #c93b2b;
+      color: #fff;
+      font-weight: 700;
+    }
+    .status-pill.win {
+      background: #81b64c;
+      color: #fff;
+      font-weight: 700;
+    }
 
     .board-stage {
       position: relative;
@@ -138,12 +149,14 @@
       justify-content: center;
       cursor: pointer;
       position: relative;
+      transition: background-color 140ms ease;
     }
 
     .light { background-color: var(--light-sq); }
     .dark  { background-color: var(--dark-sq); }
     .light.last-move { background-color: var(--last-move-light); }
     .dark.last-move  { background-color: var(--last-move-dark); }
+    .in-check { background: radial-gradient(circle, #ff4d4d 18%, var(--check-sq) 75%) !important; }
     .selected { background-color: #f5f682 !important; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.45); }
 
     .hint-dot::after {
@@ -162,7 +175,7 @@
       pointer-events: none;
       user-select: none;
       -webkit-user-drag: none;
-      transition: opacity 110ms ease-out;
+      transition: opacity 120ms ease-out;
     }
     .piece-img.hidden-piece {
       opacity: 0;
@@ -189,6 +202,7 @@
     .light .coord-rank, .light .coord-file { color: var(--dark-sq); }
     .dark .coord-rank, .dark .coord-file { color: var(--light-sq); }
 
+    /* Chess.com-style slower glide */
     .flying-piece {
       position: absolute;
       top: 0;
@@ -200,20 +214,42 @@
       justify-content: center;
       pointer-events: none;
       z-index: 20;
-      transition: transform 170ms cubic-bezier(0.2, 0.85, 0.3, 1);
+      transition: transform 280ms cubic-bezier(0.25, 0.8, 0.25, 1);
       will-change: transform;
-      filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.3));
+      filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.32));
     }
     .flying-piece img {
       width: 90%;
       height: 90%;
     }
 
+    /* Check / Win Banner */
+    .game-banner {
+      display: none;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 700;
+      text-align: center;
+    }
+    .game-banner.check {
+      display: block;
+      background: rgba(201, 59, 43, 0.22);
+      border: 1px solid #e04f5f;
+      color: #ffb3aa;
+    }
+    .game-banner.win {
+      display: block;
+      background: rgba(129, 182, 76, 0.24);
+      border: 1px solid #81b64c;
+      color: #c8f09c;
+    }
+
     /* Promotion Choice Modal */
     .promo-overlay {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.6);
+      background: rgba(0, 0, 0, 0.62);
       display: none;
       align-items: center;
       justify-content: center;
@@ -310,8 +346,8 @@
 
     .log-box {
       flex: 1;
-      min-height: 200px;
-      max-height: 300px;
+      min-height: 190px;
+      max-height: 280px;
       background: #1e1d1b;
       border-radius: 6px;
       padding: 10px;
@@ -386,8 +422,8 @@
     <div class="logo"><span>Chess</span>.ai</div>
     <div style="display:flex; gap:4px;">
       <div class="nav-item active">Play</div>
-      <div class="nav-item">Rules</div>
-      <div class="nav-item">Chaos</div>
+      <div class="nav-item">Check</div>
+      <div class="nav-item">Mate</div>
     </div>
   </aside>
 
@@ -405,6 +441,8 @@
         <div class="board" id="board"></div>
       </div>
 
+      <div class="game-banner" id="gameBanner"></div>
+
       <div class="player-bar">
         <div class="player-info">
           <div class="avatar">🙂</div>
@@ -415,7 +453,7 @@
     </div>
 
     <div class="panel">
-      <h2>Play vs AI</h2>
+      <h2>Play vs Strong AI</h2>
       <div class="subtitle">Auto-configured via GEMINI_API_KEY</div>
 
       <button class="btn-play" id="playBtn">Play</button>
@@ -424,8 +462,8 @@
       <div class="log-box" id="moveLog">
         <div style="color:#999; text-align:center; margin-top:20px; line-height:1.45;">
           Tap <strong>Play</strong> to start.<br/>
-          Supports en passant, castling & promotion choice.<br/>
-          Black's illegal moves are always allowed.
+          Must block or move your king when in check.<br/>
+          Deliver checkmate to win!
         </div>
       </div>
     </div>
@@ -467,6 +505,7 @@
     let selected = null;
     let legalHints = [];
     let gameActive = false;
+    let gameOver = false;
     let playerTurn = true;
     let isAnimating = false;
     let pendingPromotion = null;
@@ -532,12 +571,287 @@
       castlingRights = { wk: true, wq: true };
       playerTurn = true;
       isAnimating = false;
+      gameOver = false;
       pendingPromotion = null;
       document.getElementById('promoModal').classList.remove('open');
+      setBanner('', '');
       renderBoard();
+      updateCheckUI();
+    }
+
+    function setBanner(type, text) {
+      const banner = document.getElementById('gameBanner');
+      banner.className = 'game-banner' + (type ? ` ${type}` : '');
+      banner.textContent = text;
+    }
+
+    function findKingPos(grid, isWhiteKing) {
+      const target = isWhiteKing ? 'K' : 'k';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (grid[r][c] === target) return { r, c };
+        }
+      }
+      return null;
+    }
+
+    function isWhite(piece) {
+      return Boolean(piece && piece === piece.toUpperCase());
+    }
+
+    function pathClearOn(grid, fr, fc, tr, tc) {
+      const dr = Math.sign(tr - fr);
+      const dc = Math.sign(tc - fc);
+      let r = fr + dr;
+      let c = fc + dc;
+      while (r !== tr || c !== tc) {
+        if (grid[r][c] !== '') return false;
+        r += dr;
+        c += dc;
+      }
+      return true;
+    }
+
+    function canAttackOn(grid, fr, fc, tr, tc) {
+      const p = grid[fr][fc];
+      if (!p || (fr === tr && fc === tc)) return false;
+      const dr = tr - fr;
+      const dc = tc - fc;
+      const absR = Math.abs(dr);
+      const absC = Math.abs(dc);
+      const lower = p.toLowerCase();
+
+      if (lower === 'p') {
+        const dir = isWhite(p) ? -1 : 1;
+        return dr === dir && absC === 1;
+      }
+      if (lower === 'n') return (absR === 2 && absC === 1) || (absR === 1 && absC === 2);
+      if (lower === 'b') return absR === absC && pathClearOn(grid, fr, fc, tr, tc);
+      if (lower === 'r') return (dr === 0 || dc === 0) && pathClearOn(grid, fr, fc, tr, tc);
+      if (lower === 'q') return ((absR === absC) || dr === 0 || dc === 0) && pathClearOn(grid, fr, fc, tr, tc);
+      if (lower === 'k') return absR <= 1 && absC <= 1;
+      return false;
+    }
+
+    function isSquareAttackedBy(grid, r, c, byWhite) {
+      for (let fr = 0; fr < 8; fr++) {
+        for (let fc = 0; fc < 8; fc++) {
+          const p = grid[fr][fc];
+          if (!p) continue;
+          if (isWhite(p) === byWhite && canAttackOn(grid, fr, fc, r, c)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function isKingInCheckOn(grid, isWhiteKing) {
+      const kingPos = findKingPos(grid, isWhiteKing);
+      if (!kingPos) return false;
+      return isSquareAttackedBy(grid, kingPos.r, kingPos.c, !isWhiteKing);
+    }
+
+    function applyWhiteMoveToGrid(grid, fr, fc, tr, tc, moveType, epTarget, castle, promoPiece = 'Q') {
+      const next = grid.map(row => [...row]);
+      const movedPiece = next[fr][fc];
+      let nextEp = null;
+      const nextCastle = { ...castle };
+
+      if (moveType === 'en-passant') {
+        next[tr][tc] = movedPiece;
+        next[fr][fc] = '';
+        next[fr][tc] = '';
+      } else if (moveType === 'castle-k') {
+        next[7][6] = 'K';
+        next[7][4] = '';
+        next[7][5] = 'R';
+        next[7][7] = '';
+        nextCastle.wk = false;
+        nextCastle.wq = false;
+      } else if (moveType === 'castle-q') {
+        next[7][2] = 'K';
+        next[7][4] = '';
+        next[7][3] = 'R';
+        next[7][0] = '';
+        nextCastle.wk = false;
+        nextCastle.wq = false;
+      } else if (moveType === 'promote') {
+        next[tr][tc] = promoPiece;
+        next[fr][fc] = '';
+      } else {
+        if (moveType === 'double-pawn') {
+          nextEp = { r: (fr + r) / 2, c: tc };
+        }
+        if (movedPiece === 'K') {
+          nextCastle.wk = false;
+          nextCastle.wq = false;
+        }
+        if (movedPiece === 'R' && fr === 7 && fc === 7) nextCastle.wk = false;
+        if (movedPiece === 'R' && fr === 7 && fc === 0) nextCastle.wq = false;
+        next[tr][tc] = movedPiece;
+        next[fr][fc] = '';
+      }
+
+      return { next, nextEp, nextCastle };
+    }
+
+    function getRawWhiteMoveType(fr, fc, tr, tc) {
+      const p = board[fr][fc];
+      if (!p || !isWhite(p)) return null;
+      const target = board[tr][tc];
+      if (target && isWhite(target)) return null;
+
+      const dr = tr - fr;
+      const dc = tc - fc;
+      const absR = Math.abs(dr);
+      const absC = Math.abs(dc);
+
+      if (p === 'P') {
+        if (dc === 0 && dr === -1 && !target) return tr === 0 ? 'promote' : 'normal';
+        if (dc === 0 && fr === 6 && dr === -2 && !target && !board[5][fc]) return 'double-pawn';
+        if (absC === 1 && dr === -1 && target && !isWhite(target)) return tr === 0 ? 'promote' : 'normal';
+        if (
+          absC === 1 &&
+          dr === -1 &&
+          !target &&
+          enPassantTarget &&
+          enPassantTarget.r === tr &&
+          enPassantTarget.c === tc &&
+          board[fr][tc] === 'p'
+        ) {
+          return 'en-passant';
+        }
+        return null;
+      }
+      if (p === 'N') return ((absR === 2 && absC === 1) || (absR === 1 && absC === 2)) ? 'normal' : null;
+      if (p === 'B') return (absR === absC && absR > 0 && pathClearOn(board, fr, fc, tr, tc)) ? 'normal' : null;
+      if (p === 'R') return ((dr === 0 || dc === 0) && (absR + absC > 0) && pathClearOn(board, fr, fc, tr, tc)) ? 'normal' : null;
+      if (p === 'Q') return (((absR === absC) || dr === 0 || dc === 0) && (absR + absC > 0) && pathClearOn(board, fr, fc, tr, tc)) ? 'normal' : null;
+      if (p === 'K') {
+        if (absR <= 1 && absC <= 1 && (absR + absC > 0)) return 'normal';
+        if (
+          fr === 7 && fc === 4 && tr === 7 && tc === 6 &&
+          castlingRights.wk &&
+          !board[7][5] && !board[7][6] && board[7][7] === 'R' &&
+          !isKingInCheckOn(board, true) &&
+          !isSquareAttackedBy(board, 7, 5, false) &&
+          !isSquareAttackedBy(board, 7, 6, false)
+        ) {
+          return 'castle-k';
+        }
+        if (
+          fr === 7 && fc === 4 && tr === 7 && tc === 2 &&
+          castlingRights.wq &&
+          !board[7][3] && !board[7][2] && !board[7][1] && board[7][0] === 'R' &&
+          !isKingInCheckOn(board, true) &&
+          !isSquareAttackedBy(board, 7, 3, false) &&
+          !isSquareAttackedBy(board, 7, 2, false)
+        ) {
+          return 'castle-q';
+        }
+        return null;
+      }
+      return null;
+    }
+
+    function getLegalWhiteMoveType(fr, fc, tr, tc) {
+      const rawType = getRawWhiteMoveType(fr, fc, tr, tc);
+      if (!rawType) return null;
+      const { next } = applyWhiteMoveToGrid(board, fr, fc, tr, tc, rawType, enPassantTarget, castlingRights);
+      if (isKingInCheckOn(next, true)) return null;
+      return rawType;
+    }
+
+    function hasAnyLegalWhiteMove() {
+      for (let fr = 0; fr < 8; fr++) {
+        for (let fc = 0; fc < 8; fc++) {
+          if (!isWhite(board[fr][fc])) continue;
+          for (let tr = 0; tr < 8; tr++) {
+            for (let tc = 0; tc < 8; tc++) {
+              if (getLegalWhiteMoveType(fr, fc, tr, tc)) return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    function computeLegalHints(r, c) {
+      const hints = [];
+      for (let tr = 0; tr < 8; tr++) {
+        for (let tc = 0; tc < 8; tc++) {
+          if (getLegalWhiteMoveType(r, c, tr, tc)) hints.push({ r: tr, c: tc });
+        }
+      }
+      return hints;
+    }
+
+    function updateCheckUI() {
+      const whiteInCheck = isKingInCheckOn(board, true);
+      const turnPill = document.getElementById('turnStatus');
+      if (gameOver) return;
+
+      if (whiteInCheck && gameActive && playerTurn) {
+        turnPill.textContent = 'IN CHECK — Block or move King!';
+        turnPill.className = 'status-pill alert';
+        setBanner('check', 'You are in CHECK! You must block the attack or move your King.');
+      } else if (gameActive) {
+        turnPill.textContent = playerTurn ? 'Your turn (White)' : "AI's turn";
+        turnPill.className = 'status-pill';
+        setBanner('', '');
+      }
+    }
+
+    function checkIfPlayerDeliveredCheckmate() {
+      const blackInCheck = isKingInCheckOn(board, false);
+      if (!blackInCheck) return false;
+
+      // Check if Black has any square that can escape check or any piece that can capture/block
+      let anyEscapeOrBlock = false;
+      for (let fr = 0; fr < 8; fr++) {
+        for (let fc = 0; fc < 8; fc++) {
+          const p = board[fr][fc];
+          if (!p || isWhite(p)) continue;
+          for (let tr = 0; tr < 8; tr++) {
+            for (let tc = 0; tc < 8; tc++) {
+              if (fr === tr && fc === tc) continue;
+              const target = board[tr][tc];
+              if (target && !isWhite(target)) continue;
+              const next = board.map(row => [...row]);
+              next[tr][tc] = p === 'p' && tr === 7 ? 'q' : p;
+              next[fr][fc] = '';
+              if (!isKingInCheckOn(next, false)) {
+                anyEscapeOrBlock = true;
+                break;
+              }
+            }
+            if (anyEscapeOrBlock) break;
+          }
+          if (anyEscapeOrBlock) break;
+        }
+        if (anyEscapeOrBlock) break;
+      }
+
+      if (!anyEscapeOrBlock) {
+        gameOver = true;
+        gameActive = false;
+        playerTurn = false;
+        document.getElementById('aiStatus').textContent = 'Checkmated';
+        const turnPill = document.getElementById('turnStatus');
+        turnPill.textContent = 'Victory by Checkmate!';
+        turnPill.className = 'status-pill win';
+        setBanner('win', 'Checkmate! You win the game!');
+        addLog('Checkmate — You win!', false, '', 'WIN');
+        return true;
+      }
+      return false;
     }
 
     function renderBoard() {
+      const whiteKingPos = isKingInCheckOn(board, true) ? findKingPos(board, true) : null;
+      const blackKingPos = isKingInCheckOn(board, false) ? findKingPos(board, false) : null;
+
       for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
           const { sq, img } = squareEls[r][c];
@@ -545,9 +859,13 @@
           const isSelected = selected && selected.r === r && selected.c === c;
           const isLast = lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c));
           const isHint = legalHints.some(h => h.r === r && h.c === c);
+          const isCheckedKing =
+            (whiteKingPos && whiteKingPos.r === r && whiteKingPos.c === c) ||
+            (blackKingPos && blackKingPos.r === r && blackKingPos.c === c);
 
           sq.className = 'square ' + (isLight ? 'light' : 'dark') +
             (isLast ? ' last-move' : '') +
+            (isCheckedKing ? ' in-check' : '') +
             (isSelected ? ' selected' : '') +
             (isHint ? ' hint-dot' : '');
 
@@ -593,7 +911,7 @@
       setTimeout(() => {
         flyer.remove();
         onComplete();
-      }, 175);
+      }, 300);
     }
 
     function coordToRC(coord) {
@@ -608,77 +926,26 @@
       return FILES[c] + (8 - r);
     }
 
-    function isWhite(piece) {
-      return Boolean(piece && piece === piece.toUpperCase());
-    }
-
-    function pathClear(fr, fc, tr, tc) {
-      const dr = Math.sign(tr - fr);
-      const dc = Math.sign(tc - fc);
-      let r = fr + dr;
-      let c = fc + dc;
-      while (r !== tr || c !== tc) {
-        if (board[r][c] !== '') return false;
-        r += dr;
-        c += dc;
-      }
-      return true;
-    }
-
-    function getWhiteMoveType(fr, fc, tr, tc) {
-      const p = board[fr][fc];
-      if (!p || !isWhite(p)) return null;
-      const target = board[tr][tc];
-      if (target && isWhite(target)) return null;
-
-      const dr = tr - fr;
-      const dc = tc - fc;
-      const absR = Math.abs(dr);
-      const absC = Math.abs(dc);
-
-      if (p === 'P') {
-        if (dc === 0 && dr === -1 && !target) return tr === 0 ? 'promote' : 'normal';
-        if (dc === 0 && fr === 6 && dr === -2 && !target && !board[5][fc]) return 'double-pawn';
-        if (absC === 1 && dr === -1 && target && !isWhite(target)) return tr === 0 ? 'promote' : 'normal';
-        if (absC === 1 && dr === -1 && !target && enPassantTarget && enPassantTarget.r === tr && enPassantTarget.c === tc && board[fr][tc] === 'p') {
-          return 'en-passant';
-        }
-        return null;
-      }
-      if (p === 'N') return ((absR === 2 && absC === 1) || (absR === 1 && absC === 2)) ? 'normal' : null;
-      if (p === 'B') return (absR === absC && absR > 0 && pathClear(fr, fc, tr, tc)) ? 'normal' : null;
-      if (p === 'R') return ((dr === 0 || dc === 0) && (absR + absC > 0) && pathClear(fr, fc, tr, tc)) ? 'normal' : null;
-      if (p === 'Q') return (((absR === absC) || dr === 0 || dc === 0) && (absR + absC > 0) && pathClear(fr, fc, tr, tc)) ? 'normal' : null;
-      if (p === 'K') {
-        if (absR <= 1 && absC <= 1 && (absR + absC > 0)) return 'normal';
-        if (fr === 7 && fc === 4 && tr === 7 && tc === 6 && castlingRights.wk && !board[7][5] && !board[7][6] && board[7][7] === 'R') return 'castle-k';
-        if (fr === 7 && fc === 4 && tr === 7 && tc === 2 && castlingRights.wq && !board[7][3] && !board[7][2] && !board[7][1] && board[7][0] === 'R') return 'castle-q';
-        return null;
-      }
-      return null;
-    }
-
-    function computeLegalHints(r, c) {
-      const hints = [];
-      for (let tr = 0; tr < 8; tr++) {
-        for (let tc = 0; tc < 8; tc++) {
-          if (getWhiteMoveType(r, c, tr, tc)) hints.push({ r: tr, c: tc });
-        }
-      }
-      return hints;
-    }
-
     function finishPlayerTurn(fr, fc, r, c, fromCoord, toCoord, tag) {
       lastMove = { fr, fc, tr: r, tc: c };
       isAnimating = false;
       moveHistory.push(`White: ${fromCoord}${toCoord}${tag ? '=' + tag : ''}`);
       addLog(`You: ${fromCoord} → ${toCoord}`, false, '', tag);
       renderBoard();
+
+      if (checkIfPlayerDeliveredCheckmate()) {
+        return;
+      }
+
+      if (isKingInCheckOn(board, false)) {
+        setBanner('check', 'Check! AI is responding...');
+      }
+
       triggerAI();
     }
 
     function onSquareClick(r, c) {
-      if (!gameActive || !playerTurn || isAnimating || pendingPromotion) return;
+      if (!gameActive || gameOver || !playerTurn || isAnimating || pendingPromotion) return;
 
       const clickedPiece = board[r][c];
       if (!selected) {
@@ -702,9 +969,15 @@
         return;
       }
 
-      const moveType = getWhiteMoveType(selected.r, selected.c, r, c);
+      const moveType = getLegalWhiteMoveType(selected.r, selected.c, r, c);
       if (!moveType) {
-        addLog('Illegal move for White — try a valid move', true);
+        const inCheck = isKingInCheckOn(board, true);
+        addLog(
+          inCheck
+            ? 'You are in check — you must block or move your King!'
+            : 'Illegal move — choose a legal move',
+          true
+        );
         return;
       }
 
@@ -721,9 +994,8 @@
       renderBoard();
 
       animatePieceMove(fr, fc, r, c, movedPiece, () => {
-        enPassantTarget = null;
-
         if (moveType === 'promote') {
+          enPassantTarget = null;
           board[r][c] = movedPiece;
           board[fr][fc] = '';
           renderBoard();
@@ -732,28 +1004,14 @@
           return;
         }
 
+        const result = applyWhiteMoveToGrid(board, fr, fc, r, c, moveType, enPassantTarget, castlingRights, 'Q');
+        board = result.next;
+        enPassantTarget = result.nextEp;
+        castlingRights = result.nextCastle;
+
         let tag = '';
-        if (moveType === 'en-passant') {
-          board[r][c] = movedPiece;
-          board[fr][fc] = '';
-          board[fr][c] = '';
-          tag = 'EN PASSANT';
-        } else if (moveType === 'castle-k') {
-          board[7][6] = 'K'; board[7][4] = ''; board[7][5] = 'R'; board[7][7] = '';
-          castlingRights.wk = false; castlingRights.wq = false;
-          tag = 'CASTLE';
-        } else if (moveType === 'castle-q') {
-          board[7][2] = 'K'; board[7][4] = ''; board[7][3] = 'R'; board[7][0] = '';
-          castlingRights.wk = false; castlingRights.wq = false;
-          tag = 'CASTLE';
-        } else {
-          if (moveType === 'double-pawn') enPassantTarget = { r: (fr + r) / 2, c };
-          if (movedPiece === 'K') { castlingRights.wk = false; castlingRights.wq = false; }
-          if (movedPiece === 'R' && fr === 7 && fc === 7) castlingRights.wk = false;
-          if (movedPiece === 'R' && fr === 7 && fc === 0) castlingRights.wq = false;
-          board[r][c] = movedPiece;
-          board[fr][fc] = '';
-        }
+        if (moveType === 'en-passant') tag = 'EN PASSANT';
+        else if (moveType === 'castle-k' || moveType === 'castle-q') tag = 'CASTLE';
 
         finishPlayerTurn(fr, fc, r, c, fromCoord, toCoord, tag);
       });
@@ -775,18 +1033,8 @@
       return board.map((row, r) => `${8 - r} | ${row.map(cell => cell || '.').join(' ')}`).join('\n') + '\n    a b c d e f g h';
     }
 
-    function looksIllegalForBlack(fr, fc, tr, tc) {
-      const p = board[fr][fc];
-      if (!p || isWhite(p)) return true;
-      const target = board[tr][tc];
-      if (target && !isWhite(target)) return true;
-      const dr = tr - fr;
-      const dc = tc - fc;
-      if (p === 'p' && (dr < 0 || Math.abs(dc) > 1 || dr > 2)) return true;
-      return false;
-    }
-
     async function triggerAI() {
+      if (gameOver) return;
       const aiStatus = document.getElementById('aiStatus');
       const turnStatus = document.getElementById('turnStatus');
       aiStatus.textContent = 'Thinking...';
@@ -802,39 +1050,46 @@
           body: JSON.stringify({ boardAscii: boardToAscii(), history: moveHistory })
         });
         const data = await res.json();
-        moveStr = data.move || 'e7e4';
+        if (data.noLegalMoves && isKingInCheckOn(board, false)) {
+          gameOver = true;
+          gameActive = false;
+          aiStatus.textContent = 'Checkmated';
+          turnStatus.textContent = 'Victory by Checkmate!';
+          turnPillClass = 'status-pill win';
+          setBanner('win', 'Checkmate! You win the game!');
+          addLog('Checkmate — You win!', false, '', 'WIN');
+          return;
+        }
+        moveStr = data.move || '';
         note = data.comment || '';
       } catch (err) {
-        moveStr = 'e7e4';
-        note = 'Network hiccup — making a chaotic move anyway.';
+        moveStr = '';
+        note = '';
       }
 
       const from = coordToRC(moveStr.slice(0, 2));
       const to = coordToRC(moveStr.slice(2, 4));
 
-      if (from && to && !(from.r === to.r && from.c === to.c)) {
-        const illegal = looksIllegalForBlack(from.r, from.c, to.r, to.c);
-        const piece = board[from.r][from.c] || 'p';
-
+      if (from && to && board[from.r][from.c] && !isWhite(board[from.r][from.c])) {
+        const piece = board[from.r][from.c];
         isAnimating = true;
         animatePieceMove(from.r, from.c, to.r, to.c, piece, () => {
-          board[to.r][to.c] = piece;
+          board[to.r][to.c] = piece === 'p' && to.r === 7 ? 'q' : piece;
           board[from.r][from.c] = '';
-          if (piece === 'p' && to.r === 7) board[to.r][to.c] = 'q';
           lastMove = { fr: from.r, fc: from.c, tr: to.r, tc: to.c };
           moveHistory.push(`Black: ${moveStr}`);
-          addLog(`AI: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, illegal, note);
+          addLog(`AI: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, false, note);
           isAnimating = false;
           aiStatus.textContent = 'Waiting';
-          turnStatus.textContent = 'Your turn (White)';
           playerTurn = true;
           renderBoard();
+          updateCheckUI();
         });
       } else {
-        addLog(`AI tried: "${moveStr}"`, true, note);
         aiStatus.textContent = 'Waiting';
-        turnStatus.textContent = 'Your turn (White)';
         playerTurn = true;
+        renderBoard();
+        updateCheckUI();
       }
     }
 
@@ -862,6 +1117,7 @@
       initBoard();
       gameActive = true;
       document.getElementById('turnStatus').textContent = 'Your turn (White)';
+      document.getElementById('turnStatus').className = 'status-pill';
       document.getElementById('aiStatus').textContent = 'Ready';
     };
 
@@ -870,6 +1126,7 @@
       initBoard();
       gameActive = false;
       document.getElementById('turnStatus').textContent = 'Click Play to Start';
+      document.getElementById('turnStatus').className = 'status-pill';
       document.getElementById('aiStatus').textContent = 'Waiting';
     };
 
