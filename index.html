@@ -166,8 +166,9 @@
       width: 28%;
       height: 28%;
       border-radius: 50%;
-      background: rgba(20, 20, 20, 0.24);
+      background: rgba(20, 20, 20, 0.28);
       pointer-events: none;
+      z-index: 5;
     }
 
     .piece-img {
@@ -177,6 +178,8 @@
       user-select: none;
       -webkit-user-drag: none;
       transition: opacity 120ms ease-out;
+      position: relative;
+      z-index: 2;
     }
     .piece-img.hidden-piece {
       opacity: 0;
@@ -190,6 +193,7 @@
       font-weight: 700;
       opacity: 0.85;
       pointer-events: none;
+      z-index: 1;
     }
     .coord-file {
       position: absolute;
@@ -199,6 +203,7 @@
       font-weight: 700;
       opacity: 0.85;
       pointer-events: none;
+      z-index: 1;
     }
     .light .coord-rank, .light .coord-file { color: var(--dark-sq); }
     .dark .coord-rank, .dark .coord-file { color: var(--light-sq); }
@@ -451,20 +456,20 @@
           <div class="avatar">🙂</div>
           <span>You (White)</span>
         </div>
-        <span class="status-pill" id="turnStatus">Click Play to Start</span>
+        <span class="status-pill" id="turnStatus">Your turn (White)</span>
       </div>
     </div>
 
     <div class="panel">
       <h2>Play</h2>
-      <div class="subtitle">Tap or drag pieces to move</div>
+      <div class="subtitle">Tap a piece to see dots and move</div>
 
       <button class="btn-play" id="playBtn">Play</button>
       <button class="btn-secondary" id="resetBtn">Reset Board</button>
 
       <div class="log-box" id="moveLog">
         <div style="color:#999; text-align:center; margin-top:20px; line-height:1.45;">
-          Tap <strong>Play</strong> to start.<br/>
+          Tap any White piece or tap <strong>Play</strong>.<br/>
           Must block or move your king when in check.<br/>
           Deliver checkmate to win!
         </div>
@@ -506,7 +511,7 @@
     let squareEls = [];
     let selected = null;
     let legalHints = [];
-    let gameActive = false;
+    let gameActive = true;
     let gameOver = false;
     let playerTurn = true;
     let isAnimating = false;
@@ -572,6 +577,7 @@
       moveHistory = [];
       enPassantTarget = null;
       castlingRights = { wk: true, wq: true };
+      gameActive = true;
       playerTurn = true;
       isAnimating = false;
       gameOver = false;
@@ -1001,12 +1007,12 @@
     }
 
     function onSquarePointerDown(e, r, c) {
-      if (!gameActive || gameOver || !playerTurn || isAnimating || pendingPromotion) return;
+      if (gameOver || !playerTurn || isAnimating || pendingPromotion) return;
       if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      gameActive = true;
 
       const clickedPiece = board[r][c];
 
-      // If a White piece is already selected and user taps another square to move
       if (selected && !(selected.r === r && selected.c === c) && !isWhite(clickedPiece)) {
         attemptWhiteMove(selected.r, selected.c, r, c, false);
         return;
@@ -1045,7 +1051,7 @@
       if (!dragState) return;
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
-      if (!dragState.moved && Math.hypot(dx, dy) > 6) {
+      if (!dragState.moved && Math.hypot(dx, dy) > 10) {
         dragState.moved = true;
         const stage = document.getElementById('boardStage');
         const flyer = document.createElement('div');
@@ -1191,8 +1197,8 @@
     document.getElementById('resetBtn').onclick = () => {
       document.getElementById('moveLog').innerHTML = '';
       initBoard();
-      gameActive = false;
-      document.getElementById('turnStatus').textContent = 'Click Play to Start';
+      gameActive = true;
+      document.getElementById('turnStatus').textContent = 'Your turn (White)';
       document.getElementById('turnStatus').className = 'status-pill';
       document.getElementById('aiStatus').textContent = 'Waiting';
     };
