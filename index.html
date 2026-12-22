@@ -11,6 +11,7 @@
       --dark-sq: #779556;
       --last-move-light: #f5f682;
       --last-move-dark: #b9ca43;
+      --selected-sq: #f5f682;
       --check-sq: #eb6150;
     }
 
@@ -149,25 +150,23 @@
       justify-content: center;
       cursor: pointer;
       position: relative;
-      transition: background-color 140ms ease;
     }
 
     .light { background-color: var(--light-sq); }
     .dark  { background-color: var(--dark-sq); }
     .light.last-move { background-color: var(--last-move-light); }
     .dark.last-move  { background-color: var(--last-move-dark); }
-    .in-check { background: radial-gradient(circle, #ff4d4d 18%, var(--check-sq) 75%) !important; }
-    .selected { background-color: #f5f682 !important; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.45); }
+    .in-check { background-color: var(--check-sq) !important; }
+    .selected { background-color: var(--selected-sq) !important; }
 
-    .hint-dot::after {
-      content: "";
+    .move-dot {
       position: absolute;
-      width: 28%;
-      height: 28%;
+      width: 30%;
+      height: 30%;
       border-radius: 50%;
-      background: rgba(20, 20, 20, 0.32);
+      background-color: rgba(0, 0, 0, 0.28);
       pointer-events: none;
-      z-index: 5;
+      z-index: 6;
     }
 
     .piece-img {
@@ -176,9 +175,8 @@
       pointer-events: none;
       user-select: none;
       -webkit-user-drag: none;
-      transition: opacity 120ms ease-out;
       position: relative;
-      z-index: 2;
+      z-index: 3;
     }
     .piece-img.hidden-piece {
       opacity: 0;
@@ -540,6 +538,11 @@
             sq.appendChild(file);
           }
 
+          const dot = document.createElement('div');
+          dot.className = 'move-dot';
+          dot.style.display = 'none';
+          sq.appendChild(dot);
+
           const img = document.createElement('img');
           img.className = 'piece-img';
           img.style.display = 'none';
@@ -547,7 +550,7 @@
 
           sq.onclick = () => onSquareClick(r, c);
           boardEl.appendChild(sq);
-          rowEls.push({ sq, img });
+          rowEls.push({ sq, img, dot });
         }
         squareEls.push(rowEls);
       }
@@ -710,9 +713,19 @@
       const absC = Math.abs(dc);
 
       if (p === 'P') {
-        if (dc === 0 && dr === -1 && !target) return tr === 0 ? 'promote' : 'normal';
-        if (dc === 0 && fr === 6 && dr === -2 && !target && !board[5][fc]) return 'double-pawn';
-        if (absC === 1 && dr === -1 && target && !isWhite(target)) return tr === 0 ? 'promote' : 'normal';
+        // 1 square forward
+        if (dc === 0 && dr === -1 && board[tr][tc] === '') {
+          return tr === 0 ? 'promote' : 'normal';
+        }
+        // 2 squares forward from starting rank 6
+        if (dc === 0 && fr === 6 && dr === -2 && board[5][fc] === '' && board[4][fc] === '') {
+          return 'double-pawn';
+        }
+        // Diagonal capture
+        if (absC === 1 && dr === -1 && target && !isWhite(target)) {
+          return tr === 0 ? 'promote' : 'normal';
+        }
+        // En passant
         if (
           absC === 1 &&
           dr === -1 &&
@@ -841,7 +854,7 @@
 
       for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
-          const { sq, img } = squareEls[r][c];
+          const { sq, img, dot } = squareEls[r][c];
           const isLight = (r + c) % 2 === 0;
           const isSelected = selected && selected.r === r && selected.c === c;
           const isLast = lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c));
@@ -850,11 +863,13 @@
             (whiteKingPos && whiteKingPos.r === r && whiteKingPos.c === c) ||
             (blackKingPos && blackKingPos.r === r && blackKingPos.c === c);
 
-          sq.className = 'square ' + (isLight ? 'light' : 'dark') +
-            (isLast ? ' last-move' : '') +
-            (isCheckedKing ? ' in-check' : '') +
-            (isSelected ? ' selected' : '') +
-            (isHint ? ' hint-dot' : '');
+          sq.classList.remove('light', 'dark', 'last-move', 'in-check', 'selected');
+          sq.classList.add(isLight ? 'light' : 'dark');
+          if (isLast) sq.classList.add('last-move');
+          if (isCheckedKing) sq.classList.add('in-check');
+          if (isSelected) sq.classList.add('selected');
+
+          dot.style.display = isHint ? 'block' : 'none';
 
           const piece = board[r][c];
           if (piece) {
