@@ -462,14 +462,14 @@
 
     <div class="panel">
       <h2>Play</h2>
-      <div class="subtitle">Tap a piece to see dots and move</div>
+      <div class="subtitle">Tap a pawn or piece to see dots and move</div>
 
       <button class="btn-play" id="playBtn">Play</button>
       <button class="btn-secondary" id="resetBtn">Reset Board</button>
 
       <div class="log-box" id="moveLog">
         <div style="color:#999; text-align:center; margin-top:20px; line-height:1.45;">
-          Tap any White piece or tap <strong>Play</strong>.<br/>
+          Tap any White pawn or piece or tap <strong>Play</strong>.<br/>
           Must block or move your king when in check.<br/>
           Deliver checkmate to win!
         </div>
@@ -943,13 +943,6 @@
     function attemptWhiteMove(fr, fc, r, c, skipGlide = false) {
       const moveType = getLegalWhiteMoveType(fr, fc, r, c);
       if (!moveType) {
-        const inCheck = isKingInCheckOn(board, true);
-        addLog(
-          inCheck
-            ? 'You are in check — you must block or move your King!'
-            : 'Illegal move — choose a legal move',
-          true
-        );
         return false;
       }
 
@@ -1006,6 +999,12 @@
       return { r, c };
     }
 
+    function selectWhiteSquare(r, c) {
+      selected = { r, c };
+      legalHints = computeLegalHints(r, c);
+      renderBoard();
+    }
+
     function onSquarePointerDown(e, r, c) {
       if (gameOver || !playerTurn || isAnimating || pendingPromotion) return;
       if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
@@ -1013,38 +1012,50 @@
 
       const clickedPiece = board[r][c];
 
-      if (selected && !(selected.r === r && selected.c === c) && !isWhite(clickedPiece)) {
-        attemptWhiteMove(selected.r, selected.c, r, c, false);
-        return;
-      }
-
-      if (isWhite(clickedPiece)) {
-        if (selected && selected.r === r && selected.c === c) {
+      // 1. If a White piece is already selected:
+      if (selected) {
+        // Tapping the same selected piece deselects it
+        if (selected.r === r && selected.c === c) {
           selected = null;
           legalHints = [];
           renderBoard();
           return;
         }
-        selected = { r, c };
-        legalHints = computeLegalHints(r, c);
-        renderBoard();
-
-        const stage = document.getElementById('boardStage');
-        const rect = stage.getBoundingClientRect();
-        const sqSize = rect.width / 8;
-
-        dragState = {
-          fr: r,
-          fc: c,
-          piece: clickedPiece,
-          startX: e.clientX,
-          startY: e.clientY,
-          sqSize,
-          rect,
-          moved: false,
-          flyer: null
-        };
+        // Tapping another White piece switches selection to that piece (including pawns!)
+        if (isWhite(clickedPiece)) {
+          selectWhiteSquare(r, c);
+          startDragIfPossible(e, r, c, clickedPiece);
+          return;
+        }
+        // Otherwise try moving the selected piece to (r, c)
+        if (attemptWhiteMove(selected.r, selected.c, r, c, false)) {
+          return;
+        }
       }
+
+      // 2. Selecting any White piece (including pawns)
+      if (isWhite(clickedPiece)) {
+        selectWhiteSquare(r, c);
+        startDragIfPossible(e, r, c, clickedPiece);
+      }
+    }
+
+    function startDragIfPossible(e, r, c, piece) {
+      const stage = document.getElementById('boardStage');
+      const rect = stage.getBoundingClientRect();
+      const sqSize = rect.width / 8;
+
+      dragState = {
+        fr: r,
+        fc: c,
+        piece,
+        startX: e.clientX,
+        startY: e.clientY,
+        sqSize,
+        rect,
+        moved: false,
+        flyer: null
+      };
     }
 
     window.addEventListener('pointermove', (e) => {
@@ -1083,8 +1094,9 @@
       if (current.moved) {
         const dropSq = getSquareFromClientPoint(e.clientX, e.clientY);
         if (dropSq && !(dropSq.r === current.fr && dropSq.c === current.fc)) {
-          attemptWhiteMove(current.fr, current.fc, dropSq.r, dropSq.c, true);
-          return;
+          if (attemptWhiteMove(current.fr, current.fc, dropSq.r, dropSq.c, true)) {
+            return;
+          }
         }
         renderBoard();
       }
