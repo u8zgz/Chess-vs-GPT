@@ -2,8 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Play — Chess.com Style</title>
+  <title>Play v4 — Chess</title>
   <style>
     :root {
       --sq-size: min(11.2vw, 64px);
@@ -157,14 +160,14 @@
     .light.last-move { background-color: var(--last-move-light); }
     .dark.last-move  { background-color: var(--last-move-dark); }
     .in-check { background-color: var(--check-sq) !important; }
-    .selected { background-color: var(--selected-sq) !important; }
+    .square.selected { background-color: #f5f682 !important; }
 
     .move-dot {
       position: absolute;
-      width: 30%;
-      height: 30%;
+      width: 32%;
+      height: 32%;
       border-radius: 50%;
-      background-color: rgba(0, 0, 0, 0.28);
+      background-color: rgba(20, 20, 20, 0.36);
       pointer-events: none;
       z-index: 6;
     }
@@ -448,21 +451,21 @@
           <div class="avatar">🙂</div>
           <span>You (White)</span>
         </div>
-        <span class="status-pill" id="turnStatus">Your turn (White)</span>
+        <span class="status-pill" id="turnStatus">Click Play to Start</span>
       </div>
     </div>
 
     <div class="panel">
       <h2>Play</h2>
-      <div class="subtitle">Tap a pawn or piece to see dots and move</div>
+      <div class="subtitle">Click Play to start, then tap a piece</div>
 
       <button class="btn-play" id="playBtn">Play</button>
       <button class="btn-secondary" id="resetBtn">Reset Board</button>
 
       <div class="log-box" id="moveLog">
         <div style="color:#999; text-align:center; margin-top:20px; line-height:1.45;">
-          Tap any White pawn or piece or tap <strong>Play</strong>.<br/>
-          Must block or move your king when in check.<br/>
+          Click <strong>Play</strong> to start.<br/>
+          Pawns can move 1 or 2 squares on their first move.<br/>
           Deliver checkmate to win!
         </div>
       </div>
@@ -503,7 +506,7 @@
     let squareEls = [];
     let selected = null;
     let legalHints = [];
-    let gameActive = true;
+    let gameActive = false;
     let gameOver = false;
     let playerTurn = true;
     let isAnimating = false;
@@ -548,7 +551,7 @@
           img.style.display = 'none';
           sq.appendChild(img);
 
-          sq.onclick = () => onSquareClick(r, c);
+          sq.addEventListener('click', () => onSquareClick(r, c));
           boardEl.appendChild(sq);
           rowEls.push({ sq, img, dot });
         }
@@ -573,7 +576,7 @@
       moveHistory = [];
       enPassantTarget = null;
       castlingRights = { wk: true, wq: true };
-      gameActive = true;
+      gameActive = false;
       playerTurn = true;
       isAnimating = false;
       gameOver = false;
@@ -686,7 +689,7 @@
         next[fr][fc] = '';
       } else {
         if (moveType === 'double-pawn') {
-          nextEp = { r: (fr + r) / 2, c: tc };
+          nextEp = { r: (fr + tr) / 2, c: tc };
         }
         if (movedPiece === 'K') {
           nextCastle.wk = false;
@@ -713,19 +716,15 @@
       const absC = Math.abs(dc);
 
       if (p === 'P') {
-        // 1 square forward
         if (dc === 0 && dr === -1 && board[tr][tc] === '') {
           return tr === 0 ? 'promote' : 'normal';
         }
-        // 2 squares forward from starting rank 6
         if (dc === 0 && fr === 6 && dr === -2 && board[5][fc] === '' && board[4][fc] === '') {
           return 'double-pawn';
         }
-        // Diagonal capture
         if (absC === 1 && dr === -1 && target && !isWhite(target)) {
           return tr === 0 ? 'promote' : 'normal';
         }
-        // En passant
         if (
           absC === 1 &&
           dr === -1 &&
@@ -856,12 +855,13 @@
         for (let c = 0; c < 8; c++) {
           const { sq, img, dot } = squareEls[r][c];
           const isLight = (r + c) % 2 === 0;
-          const isSelected = selected && selected.r === r && selected.c === c;
-          const isLast = lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c));
+          const isSelected = Boolean(selected && selected.r === r && selected.c === c);
+          const isLast = Boolean(lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c)));
           const isHint = legalHints.some(h => h.r === r && h.c === c);
-          const isCheckedKing =
+          const isCheckedKing = Boolean(
             (whiteKingPos && whiteKingPos.r === r && whiteKingPos.c === c) ||
-            (blackKingPos && blackKingPos.r === r && blackKingPos.c === c);
+            (blackKingPos && blackKingPos.r === r && blackKingPos.c === c)
+          );
 
           sq.classList.remove('light', 'dark', 'last-move', 'in-check', 'selected');
           sq.classList.add(isLight ? 'light' : 'dark');
@@ -947,8 +947,7 @@
     }
 
     function onSquareClick(r, c) {
-      if (gameOver || !playerTurn || isAnimating || pendingPromotion) return;
-      gameActive = true;
+      if (!gameActive || gameOver || !playerTurn || isAnimating || pendingPromotion) return;
 
       const clickedPiece = board[r][c];
 
@@ -1122,8 +1121,7 @@
     document.getElementById('resetBtn').onclick = () => {
       document.getElementById('moveLog').innerHTML = '';
       initBoard();
-      gameActive = true;
-      document.getElementById('turnStatus').textContent = 'Your turn (White)';
+      document.getElementById('turnStatus').textContent = 'Click Play to Start';
       document.getElementById('turnStatus').className = 'status-pill';
       document.getElementById('aiStatus').textContent = 'Waiting';
     };
