@@ -4,11 +4,31 @@ const path = require('path');
 
 const PORT = process.env.PORT || 8080;
 
-let stockfishFactory = null;
+let StockfishClass = null;
 try {
-  stockfishFactory = require('stockfish');
-} catch (_) {
-  stockfishFactory = null;
+  ({ Stockfish: StockfishClass } = require('@se-oss/stockfish'));
+} catch (err) {
+  console.error('Failed to load @se-oss/stockfish:', err.message);
+}
+
+let engineInstance = null;
+let engineReadyPromise = null;
+
+async function getEngine() {
+  if (!StockfishClass) return null;
+  if (!engineReadyPromise) {
+    engineReadyPromise = (async () => {
+      const eng = new StockfishClass();
+      await eng.waitReady();
+      engineInstance = eng;
+      return eng;
+    })().catch((err) => {
+      console.error('Stockfish init error:', err.message);
+      engineReadyPromise = null;
+      return null;
+    });
+  }
+  return engineReadyPromise;
 }
 
 const PIECE_VALUES = {
@@ -186,55 +206,7 @@ function pickFallbackBlackMove(grid) {
   const legalMoves = generateLegalBlackMoves(grid);
   if (legalMoves.length === 0) return null;
   legalMoves.sort((a, b) => (PIECE_VALUES[b.target] || 0) - (PIECE_VALUES[a.target] || 0));
-  return { move: legalMoves[0].move, comment: 'Engine fallback move.' };
-}
-
-function searchWithStockfish(fen, depth = 14, timeoutMs = 4000) {
-  return new Promise((resolve) => {
-    if (!stockfishFactory) {
-      resolve(null);
-      return;
-    }
-
-    let settled = false;
-    let engine = null;
-
-    const finish = (move) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        if (engine && typeof engine.terminate === 'function') {
-          engine.terminate();
-        }
-      } catch (_) {}
-      resolve(move || null);
-    };
-
-    const timer = setTimeout(() => finish(null), timeoutMs);
-
-    try {
-      engine = stockfishFactory('lite-single', (line) => {
-        const text = typeof line === 'string' ? line : (line?.data || '');
-        const match = text.match(/bestmove\s+([a-h][1-8][a-h][1-8][qrbnQRBN]?)/);
-        if (match) {
-          finish(match[1].toLowerCase().slice(0, 4));
-        }
-      });
-
-      const send = (cmd) => {
-        if (!engine) return;
-        if (typeof engine.processCommand === 'function') engine.processCommand(cmd);
-        else if (typeof engine.postMessage === 'function') engine.postMessage(cmd);
-      };
-
-      send('uci');
-      send(`position fen ${fen}`);
-      send(`go depth ${depth}`);
-    } catch (_) {
-      finish(null);
-    }
-  });
+  return { move: legalMoves[0].move, comment: 'Fallback move (engine unavailable)' };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -262,22 +234,28 @@ const server = http.createServer(async (req, res) => {
         }
 
         const fen = gridToBlackFen(grid);
-        const engineMove = await searchWithStockfish(fen, 14, 4000);
-        const matchedLegal = engineMove && legalMoves.find(m => m.move === engineMove);
+        const engine = await getEngine();
 
-        if (matchedLegal) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ move: matchedLegal.move, comment: 'Stockfish depth 14' }));
-          return;
+        if (engine) {
+          const analysis = await engine.analyze(fen, 15);
+          const rawMove = String(analysis?.bestmove || '').toLowerCase().slice(0, 4);
+          const matchedLegal = legalMoves.find(m => m.move === rawMove);
+
+          if (matchedLegal) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ move: matchedLegal.move, comment: 'Stockfish 17.1 (Depth 15)' }));
+            return;
+          }
         }
 
         const fallback = pickFallbackBlackMove(grid);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(fallback || { move: legalMoves[0].move, comment: 'Legal move' }));
-      } catch (_) {
+        res.end(JSON.stringify(fallback || { move: legalMoves[0].move, comment: 'Fallback move' }));
+      } catch (err) {
+        console.error('Move error:', err.message);
         const fallback = pickFallbackBlackMove(grid);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(fallback || { move: '', comment: 'Fallback' }));
+        res.end(JSON.stringify(fallback || { move: '', comment: 'Fallback move' }));
       }
     });
     return;
