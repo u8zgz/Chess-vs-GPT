@@ -1040,42 +1040,66 @@
       let moveStr = '';
       let note = '';
 
-      try {
-        const res = await fetch('/api/move', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ boardAscii: boardToAscii(), history: moveHistory })
-        });
-        const data = await res.json();
-        if (data.noLegalMoves && isKingInCheckOn(board, false)) {
-          gameOver = true;
-          gameActive = false;
-          aiStatus.textContent = 'Checkmated';
-          turnStatus.textContent = 'Victory by Checkmate!';
-          turnStatus.className = 'status-pill win';
-          setBanner('win', 'Checkmate! You win the game!');
-          addLog('Checkmate — You win!', false, '', 'WIN');
-          return;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch('/api/move', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ boardAscii: boardToAscii(), history: moveHistory })
+          });
+          const data = await res.json();
+          if (data.noLegalMoves && isKingInCheckOn(board, false)) {
+            gameOver = true;
+            gameActive = false;
+            aiStatus.textContent = 'Checkmated';
+            turnStatus.textContent = 'Victory by Checkmate!';
+            turnStatus.className = 'status-pill win';
+            setBanner('win', 'Checkmate! You win the game!');
+            addLog('Checkmate — You win!', false, '', 'WIN');
+            return;
+          }
+          if (data.move && data.move.length >= 4) {
+            moveStr = data.move.toLowerCase();
+            note = data.comment || '';
+            break;
+          }
+        } catch (err) {
+          // Retry once if fetch fails
         }
-        moveStr = data.move || '';
-        note = data.comment || '';
-      } catch (err) {
-        moveStr = '';
-        note = '';
       }
 
       const from = coordToRC(moveStr.slice(0, 2));
       const to = coordToRC(moveStr.slice(2, 4));
+      const promoChar = moveStr.length >= 5 ? moveStr[4].toLowerCase() : '';
 
       if (from && to && board[from.r][from.c] && !isWhite(board[from.r][from.c])) {
         const piece = board[from.r][from.c];
+        const isCastleKingside = piece === 'k' && from.r === 0 && from.c === 4 && to.r === 0 && to.c === 6;
+        const isCastleQueenside = piece === 'k' && from.r === 0 && from.c === 4 && to.r === 0 && to.c === 2;
+
         isAnimating = true;
         animatePieceMove(from.r, from.c, to.r, to.c, piece, () => {
-          board[to.r][to.c] = piece === 'p' && to.r === 7 ? 'q' : piece;
+          if (piece === 'p' && to.r === 7) {
+            board[to.r][to.c] = ['q', 'r', 'b', 'n'].includes(promoChar) ? promoChar : 'q';
+          } else {
+            board[to.r][to.c] = piece;
+          }
           board[from.r][from.c] = '';
+
+          let specialTag = '';
+          if (isCastleKingside && board[0][7] === 'r') {
+            board[0][5] = 'r';
+            board[0][7] = '';
+            specialTag = 'CASTLE';
+          } else if (isCastleQueenside && board[0][0] === 'r') {
+            board[0][3] = 'r';
+            board[0][0] = '';
+            specialTag = 'CASTLE';
+          }
+
           lastMove = { fr: from.r, fc: from.c, tr: to.r, tc: to.c };
           moveHistory.push(`Black: ${moveStr}`);
-          addLog(`Opponent: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, false, note);
+          addLog(`Opponent: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, false, note, specialTag);
           isAnimating = false;
           aiStatus.textContent = 'Waiting';
           playerTurn = true;
@@ -1083,10 +1107,10 @@
           updateCheckUI();
         });
       } else {
-        aiStatus.textContent = 'Waiting';
+        aiStatus.textContent = 'Error (retry)';
+        turnStatus.textContent = 'Engine timed out — try again';
         playerTurn = true;
         renderBoard();
-        updateCheckUI();
       }
     }
 
