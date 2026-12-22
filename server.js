@@ -3,11 +3,29 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 8080;
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const API_KEY = process.env.GEMINI_API_KEY || '';
+const AI_API_URL = process.env.AI_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
+const AI_MODELS_URL = process.env.AI_MODELS_URL || 'https://api.groq.com/openai/v1/models';
+let cachedModel = process.env.AI_MODEL || '';
+
+async function resolveModel() {
+  if (cachedModel) return cachedModel;
+  if (!API_KEY) return 'llama-3.3-70b-versatile';
+  try {
+    const res = await fetch(AI_MODELS_URL, {
+      headers: { Authorization: `Bearer ${API_KEY}` }
+    });
+    const data = await res.json();
+    const firstId = data?.data?.[0]?.id;
+    if (firstId) {
+      cachedModel = firstId;
+      return cachedModel;
+    }
+  } catch (_) {}
+  return 'llama-3.3-70b-versatile';
+}
 
 const server = http.createServer(async (req, res) => {
-  // Serve the main HTML page
   if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
     const html = fs.readFileSync(path.join(__dirname, 'index.html'));
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -15,7 +33,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // API endpoint for Gemini chess moves
   if (req.method === 'POST' && req.url === '/api/move') {
     let body = '';
     req.on('data', chunk => { body += chunk; });
@@ -23,39 +40,47 @@ const server = http.createServer(async (req, res) => {
       try {
         const { boardAscii, history } = JSON.parse(body);
 
-        if (!GEMINI_API_KEY) {
+        if (!API_KEY) {
+          const fallbackMoves = [
+            { move: 'e7e4', comment: 'No API key in GEMINI_API_KEY yet — pawn sprint!' },
+            { move: 'e8e2', comment: 'King stepping out early with zero fear.' },
+            { move: 'd8d1', comment: 'Queen warping straight down the d-file.' }
+          ];
+          const pick = fallbackMoves[Math.floor(Math.random() * fallbackMoves.length)];
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            move: 'e7e4',
-            comment: 'No GEMINI_API_KEY set in Render yet — playing a simulated chaotic move!'
-          }));
+          res.end(JSON.stringify(pick));
           return;
         }
 
-        const prompt =
-          'You are playing Black in a chaotic game of chess where illegal moves are allowed. ' +
-          'Reply strictly with JSON like {"move":"e7e4","comment":"short witty comment"}. ' +
-          'The "move" field must be two board squares like "a8e5".\n\n' +
-          'Board (uppercase = White, lowercase = Black):\n' +
-          boardAscii + '\n\nRecent moves: ' + (history || []).slice(-10).join(', ');
-
-        const apiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: {
-                temperature: 1.0,
-                responseMimeType: 'application/json'
+        const model = await resolveModel();
+        const apiRes = await fetch(AI_API_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${API_KEY}`
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 1.0,
+            messages: [
+              {
+                role: 'system',
+                content: 'You are playing Black in a chess game where illegal moves are allowed. Reply strictly with JSON: {"move":"e7e4","comment":"short witty comment"}. Use two square coordinates like "a8e5".'
+              },
+              {
+                role: 'user',
+                content: `Board (uppercase=White, lowercase=Black):\n${boardAscii}\nRecent moves: ${(history || []).slice(-10).join(', ')}`
               }
-            })
-          }
-        );
+            ]
+          })
+        });
 
         const data = await apiRes.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (!apiRes.ok) {
+          throw new Error(data?.error?.message || `HTTP ${apiRes.status}`);
+        }
+
+        const text = data?.choices?.[0]?.message?.content || '';
         let parsed;
         try {
           parsed = JSON.parse(text);
@@ -79,5 +104,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Chess.gemini running on port ${PORT}`);
+  console.log(`Chess server listening on port ${PORT}`);
 });
