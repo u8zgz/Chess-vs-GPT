@@ -3,19 +3,13 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 8080;
-const API_KEY = process.env.GEMINI_API_KEY || '';
-const AI_API_URL = process.env.AI_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
-const AI_MODELS_URL = process.env.AI_MODELS_URL || 'https://api.groq.com/openai/v1/models';
 
-let cachedModel = process.env.AI_MODEL || '';
-
-const PREFERRED_MODELS = [
-  'llama-3.3-70b-versatile',
-  'qwen/qwen3-32b',
-  'openai/gpt-oss-120b',
-  'openai/gpt-oss-20b',
-  'llama-3.1-8b-instant'
-];
+let stockfishFactory = null;
+try {
+  stockfishFactory = require('stockfish');
+} catch (_) {
+  stockfishFactory = null;
+}
 
 const PIECE_VALUES = {
   p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000,
@@ -40,6 +34,29 @@ function parseAsciiBoard(boardAscii) {
   return rows;
 }
 
+function gridToBlackFen(grid) {
+  const fenRows = [];
+  for (let r = 0; r < 8; r++) {
+    let empty = 0;
+    let rowStr = '';
+    for (let c = 0; c < 8; c++) {
+      const p = grid[r][c];
+      if (!p) {
+        empty++;
+      } else {
+        if (empty > 0) {
+          rowStr += String(empty);
+          empty = 0;
+        }
+        rowStr += p;
+      }
+    }
+    if (empty > 0) rowStr += String(empty);
+    fenRows.push(rowStr);
+  }
+  return `${fenRows.join('/')} b - - 0 1`;
+}
+
 function isWhitePiece(p) {
   return Boolean(p && p === p.toUpperCase());
 }
@@ -50,14 +67,6 @@ function isBlackPiece(p) {
 
 function rcToCoord(r, c) {
   return 'abcdefgh'[c] + (8 - r);
-}
-
-function coordToRC(str) {
-  if (!str || str.length < 2) return null;
-  const c = 'abcdefgh'.indexOf(str[0].toLowerCase());
-  const r = 8 - parseInt(str[1], 10);
-  if (c < 0 || c > 7 || isNaN(r) || r < 0 || r > 7) return null;
-  return { r, c };
 }
 
 function pathClearGrid(grid, fr, fc, tr, tc) {
@@ -173,81 +182,59 @@ function generateLegalBlackMoves(grid) {
   return moves;
 }
 
-function evaluateBoardForBlack(grid) {
-  let score = 0;
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const p = grid[r][c];
-      if (!p) continue;
-      const val = PIECE_VALUES[p] || 0;
-      const centerBonus = (r >= 2 && r <= 5 && c >= 2 && c <= 5) ? 20 : 0;
-      if (isBlackPiece(p)) {
-        score += val + centerBonus;
-      } else {
-        score -= val + centerBonus;
-      }
-    }
-  }
-  if (isKingInCheckGrid(grid, true)) score += 45;
-  return score;
-}
-
-function pickBestLocalBlackMove(grid, recentHistory = []) {
+function pickFallbackBlackMove(grid) {
   const legalMoves = generateLegalBlackMoves(grid);
   if (legalMoves.length === 0) return null;
-
-  let best = null;
-  let bestScore = -Infinity;
-
-  for (const m of legalMoves) {
-    let s = evaluateBoardForBlack(m.next);
-    if (m.target && isWhitePiece(m.target)) {
-      s += (PIECE_VALUES[m.target] || 0) * 0.4;
-    }
-    if (recentHistory.slice(-3).some(h => h.includes(m.move))) {
-      s -= 35;
-    }
-    if (s > bestScore) {
-      bestScore = s;
-      best = m;
-    }
-  }
-
-  return best ? { move: best.move, comment: 'Strong move selected.' } : null;
+  legalMoves.sort((a, b) => (PIECE_VALUES[b.target] || 0) - (PIECE_VALUES[a.target] || 0));
+  return { move: legalMoves[0].move, comment: 'Engine fallback move.' };
 }
 
-async function resolveModel() {
-  if (cachedModel) return cachedModel;
-  if (!API_KEY) return null;
-
-  try {
-    const res = await fetch(AI_MODELS_URL, {
-      headers: { Authorization: `Bearer ${API_KEY}` }
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const models = Array.isArray(data?.data) ? data.data : [];
-    const availableIds = models.map(m => m?.id).filter(Boolean);
-
-    for (const preferred of PREFERRED_MODELS) {
-      if (availableIds.includes(preferred)) {
-        cachedModel = preferred;
-        return cachedModel;
-      }
+function searchWithStockfish(fen, depth = 14, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    if (!stockfishFactory) {
+      resolve(null);
+      return;
     }
 
-    const chatModel = availableIds.find(id =>
-      !id.includes('whisper') &&
-      !id.includes('guard') &&
-      !id.includes('tts') &&
-      !id.includes('orpheus')
-    );
-    if (chatModel) {
-      cachedModel = chatModel;
-      return cachedModel;
+    let settled = false;
+    let engine = null;
+
+    const finish = (move) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (engine && typeof engine.terminate === 'function') {
+          engine.terminate();
+        }
+      } catch (_) {}
+      resolve(move || null);
+    };
+
+    const timer = setTimeout(() => finish(null), timeoutMs);
+
+    try {
+      engine = stockfishFactory('lite-single', (line) => {
+        const text = typeof line === 'string' ? line : (line?.data || '');
+        const match = text.match(/bestmove\s+([a-h][1-8][a-h][1-8][qrbnQRBN]?)/);
+        if (match) {
+          finish(match[1].toLowerCase().slice(0, 4));
+        }
+      });
+
+      const send = (cmd) => {
+        if (!engine) return;
+        if (typeof engine.processCommand === 'function') engine.processCommand(cmd);
+        else if (typeof engine.postMessage === 'function') engine.postMessage(cmd);
+      };
+
+      send('uci');
+      send(`position fen ${fen}`);
+      send(`go depth ${depth}`);
+    } catch (_) {
+      finish(null);
     }
-  } catch (_) {}
-  return null;
+  });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -262,13 +249,10 @@ const server = http.createServer(async (req, res) => {
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
-      let recentHistory = [];
       let grid = Array(8).fill(null).map(() => Array(8).fill(''));
       try {
         const parsedBody = JSON.parse(body || '{}');
-        recentHistory = Array.isArray(parsedBody.history) ? parsedBody.history : [];
-        const boardAscii = parsedBody.boardAscii || '';
-        grid = parseAsciiBoard(boardAscii);
+        grid = parseAsciiBoard(parsedBody.boardAscii || '');
 
         const legalMoves = generateLegalBlackMoves(grid);
         if (legalMoves.length === 0) {
@@ -277,84 +261,23 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        const localBest = pickBestLocalBlackMove(grid, recentHistory);
+        const fen = gridToBlackFen(grid);
+        const engineMove = await searchWithStockfish(fen, 14, 4000);
+        const matchedLegal = engineMove && legalMoves.find(m => m.move === engineMove);
 
-        if (!API_KEY) {
+        if (matchedLegal) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
+          res.end(JSON.stringify({ move: matchedLegal.move, comment: 'Stockfish depth 14' }));
           return;
         }
 
-        const model = await resolveModel();
-        if (!model) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
-          return;
-        }
-
-        const legalMoveList = legalMoves.slice(0, 35).map(m => m.move).join(', ');
-        const apiRes = await fetch(AI_API_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${API_KEY}`
-          },
-          body: JSON.stringify({
-            model,
-            temperature: 0.2,
-            messages: [
-              {
-                role: 'system',
-                content:
-                  'You are playing Black in chess and must always choose the strongest move. ' +
-                  'Reply strictly with JSON: {"move":"e7e5","comment":"short reason"}.'
-              },
-              {
-                role: 'user',
-                content:
-                  `Board (uppercase=White, lowercase=Black):\n${boardAscii}\n` +
-                  `Legal Black moves: ${legalMoveList}\n` +
-                  `Recent moves: ${recentHistory.slice(-8).join(', ')}`
-              }
-            ]
-          })
-        });
-
-        const data = await apiRes.json();
-        if (!apiRes.ok) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
-          return;
-        }
-
-        const rawText = data?.choices?.[0]?.message?.content || '';
-        let move = '';
-        let comment = '';
-
-        try {
-          const cleanJson = rawText.replace(/```json|```/gi, '').trim();
-          const obj = JSON.parse(cleanJson);
-          move = String(obj.move || '').toLowerCase().replace(/[^a-h1-8]/g, '').slice(0, 4);
-          comment = String(obj.comment || '').trim();
-        } catch {
-          const match = rawText.match(/\b([a-h][1-8])\s*[-→to]*\s*([a-h][1-8])\b/i);
-          move = match ? (match[1] + match[2]).toLowerCase() : '';
-          comment = rawText.replace(/\s+/g, ' ').trim().slice(0, 80);
-        }
-
-        const matchedLegal = legalMoves.find(m => m.move === move);
-        if (!matchedLegal) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(localBest || { move: legalMoves[0].move, comment: 'Strong move.' }));
-          return;
-        }
-
+        const fallback = pickFallbackBlackMove(grid);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ move, comment: comment || 'Strong move.' }));
-      } catch (err) {
-        const fallback = pickBestLocalBlackMove(grid, recentHistory);
+        res.end(JSON.stringify(fallback || { move: legalMoves[0].move, comment: 'Legal move' }));
+      } catch (_) {
+        const fallback = pickFallbackBlackMove(grid);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(fallback || { move: 'e7e5', comment: 'Strong move.' }));
+        res.end(JSON.stringify(fallback || { move: '', comment: 'Fallback' }));
       }
     });
     return;
