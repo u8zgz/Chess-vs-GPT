@@ -6,6 +6,6 @@
     "start": "node server.js"
   },
   "dependencies": {
-    "stockfish": "^16.0.0"
+    "@se-oss/stockfish": "^1.0.0"
   }
 }
