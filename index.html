@@ -2,10 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chess.com Clone — vs ChatGPT (Illegal Moves Allowed)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chess.gpt — Mobile Ready (Illegal GPT Moves Allowed)</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    :root {
+      --sq-size: min(11.2vw, 64px);
+      --piece-size: min(8.2vw, 46px);
+      --light-sq: #eeeed2;
+      --dark-sq: #769656;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
     body {
       background-color: #302e2b;
       color: #fff;
@@ -13,7 +27,7 @@
       min-height: 100vh;
     }
 
-    /* Sidebar Navigation (Chess.com style) */
+    /* Desktop Sidebar */
     .sidebar {
       width: 180px;
       background-color: #262522;
@@ -52,7 +66,7 @@
       justify-content: center;
       align-items: center;
       gap: 24px;
-      padding: 20px;
+      padding: 16px;
       flex-wrap: wrap;
     }
 
@@ -60,96 +74,138 @@
     .board-column {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
+      width: calc(var(--sq-size) * 8);
     }
+
     .player-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 4px 0;
+      padding: 2px 0;
+      gap: 8px;
     }
     .player-info {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       font-weight: 700;
-      font-size: 15px;
+      font-size: clamp(13px, 3.6vw, 15px);
     }
     .avatar {
-      width: 36px;
-      height: 36px;
+      width: 34px;
+      height: 34px;
       border-radius: 6px;
       background: #403e3b;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 20px;
+      font-size: 18px;
+      flex-shrink: 0;
     }
     .avatar.gpt { background: #10a37f; }
     .status-pill {
-      font-size: 12px;
+      font-size: 11px;
       padding: 3px 8px;
       border-radius: 4px;
       background: #403e3b;
-      color: #ccc;
+      color: #ddd;
+      white-space: nowrap;
     }
 
-    /* Chessboard */
-    .board {
-      display: grid;
-      grid-template-columns: repeat(8, 64px);
-      grid-template-rows: repeat(8, 64px);
+    /* Board Wrapper + Animation Layer */
+    .board-stage {
+      position: relative;
+      width: calc(var(--sq-size) * 8);
+      height: calc(var(--sq-size) * 8);
       border-radius: 4px;
       overflow: hidden;
       user-select: none;
-      box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(8, var(--sq-size));
+      grid-template-rows: repeat(8, var(--sq-size));
+      width: 100%;
+      height: 100%;
+    }
+
     .square {
-      width: 64px;
-      height: 64px;
+      width: var(--sq-size);
+      height: var(--sq-size);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 46px;
+      font-size: var(--piece-size);
       cursor: pointer;
       position: relative;
     }
-    .light { background-color: #eeeed2; color: #000; }
-    .dark  { background-color: #769656; color: #000; }
+
+    .light { background-color: var(--light-sq); color: #000; }
+    .dark  { background-color: var(--dark-sq); color: #000; }
     .selected { background-color: #baca44 !important; }
-    .last-move { background-color: rgba(255, 255, 0, 0.38) !important; }
+    .last-move { background-color: rgba(255, 255, 0, 0.42) !important; }
+    .hint-dot::after {
+      content: "";
+      width: 28%;
+      height: 28%;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.22);
+      pointer-events: none;
+    }
+
     .coord-rank {
       position: absolute;
       top: 2px;
       left: 3px;
-      font-size: 11px;
+      font-size: clamp(9px, 2.2vw, 11px);
       font-weight: 700;
-      opacity: 0.7;
+      opacity: 0.75;
+      pointer-events: none;
     }
     .coord-file {
       position: absolute;
       bottom: 2px;
       right: 3px;
-      font-size: 11px;
+      font-size: clamp(9px, 2.2vw, 11px);
       font-weight: 700;
-      opacity: 0.7;
+      opacity: 0.75;
+      pointer-events: none;
     }
-    .light .coord-rank, .light .coord-file { color: #769656; }
-    .dark .coord-rank, .dark .coord-file { color: #eeeed2; }
+    .light .coord-rank, .light .coord-file { color: var(--dark-sq); }
+    .dark .coord-rank, .dark .coord-file { color: var(--light-sq); }
 
-    /* Right Panel */
+    /* Animated Floating Piece */
+    .flying-piece {
+      position: absolute;
+      width: var(--sq-size);
+      height: var(--sq-size);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: var(--piece-size);
+      pointer-events: none;
+      z-index: 20;
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+      filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35));
+    }
+
+    /* Right Control Panel */
     .panel {
-      width: 340px;
-      height: 604px;
+      width: min(100%, 340px);
+      min-height: 540px;
       background-color: #262522;
       border-radius: 8px;
-      padding: 18px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 12px;
     }
     .panel h2 {
-      font-size: 20px;
+      font-size: 19px;
       text-align: center;
     }
     .field label {
@@ -159,7 +215,7 @@
       margin-bottom: 4px;
       font-weight: 600;
     }
-    .field input, .field select {
+    .field input {
       width: 100%;
       padding: 9px 10px;
       border-radius: 5px;
@@ -179,9 +235,9 @@
       background-color: #81b64c;
       color: #fff;
       border: none;
-      padding: 14px;
+      padding: 13px;
       border-radius: 8px;
-      font-size: 20px;
+      font-size: 19px;
       font-weight: 800;
       cursor: pointer;
       box-shadow: 0 4px 0 #5d9948;
@@ -203,6 +259,8 @@
     /* Move Log */
     .log-box {
       flex: 1;
+      min-height: 170px;
+      max-height: 240px;
       background: #1e1d1b;
       border-radius: 6px;
       padding: 10px;
@@ -216,9 +274,10 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 4px 6px;
+      padding: 5px 7px;
       border-radius: 4px;
       background: #282623;
+      gap: 6px;
     }
     .illegal-badge {
       background: #e04f5f;
@@ -227,12 +286,56 @@
       font-weight: 700;
       padding: 2px 6px;
       border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .special-badge {
+      background: #4a89dc;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      flex-shrink: 0;
     }
     .gpt-note {
       font-size: 12px;
       color: #9bdcb7;
       font-style: italic;
-      padding: 2px 6px;
+      padding: 0 6px 2px;
+    }
+
+    /* Mobile Layout Adjustments */
+    @media (max-width: 760px) {
+      body {
+        flex-direction: column;
+      }
+      .sidebar {
+        width: 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 12px;
+      }
+      .logo {
+        padding: 0;
+        font-size: 20px;
+      }
+      .nav-item {
+        padding: 6px 10px;
+        font-size: 13px;
+        border-radius: 5px;
+      }
+      .main {
+        flex-direction: column;
+        align-items: center;
+        padding: 12px;
+        gap: 16px;
+      }
+      .panel {
+        width: 100%;
+        max-width: calc(var(--sq-size) * 8);
+        min-height: auto;
+      }
     }
   </style>
 </head>
@@ -240,10 +343,11 @@
 
   <aside class="sidebar">
     <div class="logo">♟ <span>Chess</span>.gpt</div>
-    <div class="nav-item active">Play</div>
-    <div class="nav-item">Puzzles</div>
-    <div class="nav-item">Learn</div>
-    <div class="nav-item">Watch</div>
+    <div style="display:flex; gap:4px;">
+      <div class="nav-item active">Play</div>
+      <div class="nav-item">Rules</div>
+      <div class="nav-item">Chaos</div>
+    </div>
   </aside>
 
   <main class="main">
@@ -256,7 +360,9 @@
         <span class="status-pill" id="gptStatus">Waiting</span>
       </div>
 
-      <div class="board" id="board"></div>
+      <div class="board-stage" id="boardStage">
+        <div class="board" id="board"></div>
+      </div>
 
       <div class="player-bar">
         <div class="player-info">
@@ -281,17 +387,18 @@
       </div>
 
       <label class="checkbox-row">
-        <input type="checkbox" id="mockMode" />
-        <span>Simulate ChatGPT (no API key needed)</span>
+        <input type="checkbox" id="mockMode" checked />
+        <span>Simulate ChatGPT (works offline / no key)</span>
       </label>
 
       <button class="btn-play" id="playBtn">Play</button>
       <button class="btn-secondary" id="resetBtn">Reset Board</button>
 
       <div class="log-box" id="moveLog">
-        <div style="color:#888; text-align:center; margin-top:20px;">
-          Press <strong>Play</strong> to begin.<br/>
-          Illegal moves by ChatGPT are 100% allowed.
+        <div style="color:#999; text-align:center; margin-top:16px; line-height:1.45;">
+          Tap <strong>Play</strong> to start.<br/>
+          White supports en passant, castling & promotion.<br/>
+          ChatGPT's illegal moves are never blocked.
         </div>
       </div>
     </div>
@@ -302,15 +409,18 @@
       K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙',
       k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟'
     };
-
     const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
     let board = [];
     let selected = null;
+    let legalHints = [];
     let gameActive = false;
     let playerTurn = true;
+    let isAnimating = false;
     let lastMove = null;
     let moveHistory = [];
+    let enPassantTarget = null; // { r, c } square that can be captured en passant
+    let castlingRights = { wk: true, wq: true, bk: true, bq: true };
 
     function initBoard() {
       board = [
@@ -324,9 +434,13 @@
         ['R','N','B','Q','K','B','N','R']
       ];
       selected = null;
+      legalHints = [];
       lastMove = null;
       moveHistory = [];
+      enPassantTarget = null;
+      castlingRights = { wk: true, wq: true, bk: true, bq: true };
       playerTurn = true;
+      isAnimating = false;
       renderBoard();
     }
 
@@ -346,6 +460,9 @@
           if (lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c))) {
             sq.classList.add('last-move');
           }
+          if (legalHints.some(h => h.r === r && h.c === c)) {
+            sq.classList.add('hint-dot');
+          }
 
           if (c === 0) {
             const rank = document.createElement('span');
@@ -362,13 +479,42 @@
 
           const piece = board[r][c];
           if (piece) {
-            sq.appendChild(document.createTextNode(PIECES[piece]));
+            const span = document.createElement('span');
+            span.textContent = PIECES[piece];
+            span.dataset.pieceSquare = `${r},${c}`;
+            sq.appendChild(span);
           }
 
           sq.onclick = () => onSquareClick(r, c);
           boardEl.appendChild(sq);
         }
       }
+    }
+
+    function animatePieceMove(fr, fc, tr, tc, pieceSymbol, onComplete) {
+      const stage = document.getElementById('boardStage');
+      const sqSize = stage.clientWidth / 8;
+
+      // Hide origin piece during flight
+      const originSpan = board.querySelector ? null : document.querySelector(`[data-piece-square="${fr},${fc}"]`);
+      if (originSpan) originSpan.style.opacity = '0';
+
+      const flyer = document.createElement('div');
+      flyer.className = 'flying-piece';
+      flyer.textContent = pieceSymbol;
+      flyer.style.transform = `translate(${fc * sqSize}px, ${fr * sqSize}px)`;
+      stage.appendChild(flyer);
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          flyer.style.transform = `translate(${tc * sqSize}px, ${tr * sqSize}px)`;
+        });
+      });
+
+      setTimeout(() => {
+        flyer.remove();
+        onComplete();
+      }, 230);
     }
 
     function coordToRC(coord) {
@@ -384,17 +530,115 @@
     }
 
     function isWhite(piece) {
-      return piece && piece === piece.toUpperCase();
+      return Boolean(piece && piece === piece.toUpperCase());
+    }
+
+    function pathClear(fr, fc, tr, tc) {
+      const dr = Math.sign(tr - fr);
+      const dc = Math.sign(tc - fc);
+      let r = fr + dr;
+      let c = fc + dc;
+      while (r !== tr || c !== tc) {
+        if (board[r][c] !== '') return false;
+        r += dr;
+        c += dc;
+      }
+      return true;
+    }
+
+    // Standard chess legality check for White's moves (including en passant & castling)
+    function getWhiteMoveType(fr, fc, tr, tc) {
+      const p = board[fr][fc];
+      if (!p || !isWhite(p)) return null;
+      const target = board[tr][tc];
+      if (target && isWhite(target)) return null;
+
+      const dr = tr - fr;
+      const dc = tc - fc;
+      const absR = Math.abs(dr);
+      const absC = Math.abs(dc);
+
+      if (p === 'P') {
+        // Forward 1
+        if (dc === 0 && dr === -1 && !target) {
+          return tr === 0 ? 'promote' : 'normal';
+        }
+        // Forward 2 from starting rank 6
+        if (dc === 0 && fr === 6 && dr === -2 && !target && !board[5][fc]) {
+          return 'double-pawn';
+        }
+        // Diagonal capture
+        if (absC === 1 && dr === -1 && target && !isWhite(target)) {
+          return tr === 0 ? 'promote' : 'normal';
+        }
+        // En passant
+        if (
+          absC === 1 &&
+          dr === -1 &&
+          !target &&
+          enPassantTarget &&
+          enPassantTarget.r === tr &&
+          enPassantTarget.c === tc &&
+          board[fr][tc] === 'p'
+        ) {
+          return 'en-passant';
+        }
+        return null;
+      }
+
+      if (p === 'N') {
+        return ((absR === 2 && absC === 1) || (absR === 1 && absC === 2)) ? 'normal' : null;
+      }
+
+      if (p === 'B') {
+        return (absR === absC && absR > 0 && pathClear(fr, fc, tr, tc)) ? 'normal' : null;
+      }
+
+      if (p === 'R') {
+        return ((dr === 0 || dc === 0) && (absR + absC > 0) && pathClear(fr, fc, tr, tc)) ? 'normal' : null;
+      }
+
+      if (p === 'Q') {
+        return (((absR === absC) || dr === 0 || dc === 0) && (absR + absC > 0) && pathClear(fr, fc, tr, tc)) ? 'normal' : null;
+      }
+
+      if (p === 'K') {
+        if (absR <= 1 && absC <= 1 && (absR + absC > 0)) return 'normal';
+        // Kingside castling (e1 -> g1)
+        if (fr === 7 && fc === 4 && tr === 7 && tc === 6 && castlingRights.wk) {
+          if (board[7][5] === '' && board[7][6] === '' && board[7][7] === 'R') return 'castle-k';
+        }
+        // Queenside castling (e1 -> c1)
+        if (fr === 7 && fc === 4 && tr === 7 && tc === 2 && castlingRights.wq) {
+          if (board[7][3] === '' && board[7][2] === '' && board[7][1] === '' && board[7][0] === 'R') return 'castle-q';
+        }
+        return null;
+      }
+
+      return null;
+    }
+
+    function computeLegalHints(r, c) {
+      const hints = [];
+      for (let tr = 0; tr < 8; tr++) {
+        for (let tc = 0; tc < 8; tc++) {
+          if (getWhiteMoveType(r, c, tr, tc)) {
+            hints.push({ r: tr, c: tc });
+          }
+        }
+      }
+      return hints;
     }
 
     function onSquareClick(r, c) {
-      if (!gameActive || !playerTurn) return;
+      if (!gameActive || !playerTurn || isAnimating) return;
 
       const clickedPiece = board[r][c];
 
       if (!selected) {
         if (isWhite(clickedPiece)) {
           selected = { r, c };
+          legalHints = computeLegalHints(r, c);
           renderBoard();
         }
         return;
@@ -402,31 +646,84 @@
 
       if (selected.r === r && selected.c === c) {
         selected = null;
+        legalHints = [];
         renderBoard();
         return;
       }
 
       if (isWhite(clickedPiece)) {
         selected = { r, c };
+        legalHints = computeLegalHints(r, c);
         renderBoard();
         return;
       }
 
-      // Execute player move
-      const fromCoord = rcToCoord(selected.r, selected.c);
-      const toCoord = rcToCoord(r, c);
-      const movedPiece = board[selected.r][selected.c];
-      board[r][c] = movedPiece;
-      board[selected.r][selected.c] = '';
+      const moveType = getWhiteMoveType(selected.r, selected.c, r, c);
+      if (!moveType) {
+        addLog('Illegal move for White — try a valid White move', true);
+        return;
+      }
 
-      lastMove = { fr: selected.r, fc: selected.c, tr: r, tc: c };
+      const fr = selected.r;
+      const fc = selected.c;
+      const movedPiece = board[fr][fc];
+      const symbol = PIECES[movedPiece];
+      const fromCoord = rcToCoord(fr, fc);
+      const toCoord = rcToCoord(r, c);
+
       selected = null;
+      legalHints = [];
+      isAnimating = true;
       playerTurn = false;
-      moveHistory.push(`White: ${fromCoord}${toCoord}`);
-      addLog(`You: ${fromCoord} → ${toCoord}`, false);
       renderBoard();
 
-      triggerChatGPT();
+      animatePieceMove(fr, fc, r, c, symbol, () => {
+        let tag = '';
+        enPassantTarget = null;
+
+        if (moveType === 'en-passant') {
+          board[r][c] = movedPiece;
+          board[fr][fc] = '';
+          board[fr][c] = ''; // remove captured black pawn
+          tag = 'EN PASSANT';
+        } else if (moveType === 'castle-k') {
+          board[7][6] = 'K';
+          board[7][4] = '';
+          board[7][5] = 'R';
+          board[7][7] = '';
+          castlingRights.wk = false;
+          castlingRights.wq = false;
+          tag = 'CASTLE';
+        } else if (moveType === 'castle-q') {
+          board[7][2] = 'K';
+          board[7][4] = '';
+          board[7][3] = 'R';
+          board[7][0] = '';
+          castlingRights.wk = false;
+          castlingRights.wq = false;
+          tag = 'CASTLE';
+        } else if (moveType === 'promote') {
+          board[r][c] = 'Q';
+          board[fr][fc] = '';
+          tag = 'PROMOTED';
+        } else {
+          if (moveType === 'double-pawn') {
+            enPassantTarget = { r: (fr + r) / 2, c };
+          }
+          if (movedPiece === 'K') { castlingRights.wk = false; castlingRights.wq = false; }
+          if (movedPiece === 'R' && fr === 7 && fc === 7) castlingRights.wk = false;
+          if (movedPiece === 'R' && fr === 7 && fc === 0) castlingRights.wq = false;
+          board[r][c] = movedPiece;
+          board[fr][fc] = '';
+        }
+
+        lastMove = { fr, fc, tr: r, tc: c };
+        isAnimating = false;
+        moveHistory.push(`White: ${fromCoord}${toCoord}${tag ? ' (' + tag + ')' : ''}`);
+        addLog(`You: ${fromCoord} → ${toCoord}`, false, '', tag);
+        renderBoard();
+        triggerChatGPT();
+      });
     }
 
     function boardToAscii() {
@@ -437,13 +734,13 @@
       }).join('\n') + '\n    a b c d e f g h';
     }
 
-    // Loose check just to tag illegal moves in the log (never blocks them!)
+    // Loose check to flag illegal moves in the log without ever blocking them
     function looksIllegalForBlack(fr, fc, tr, tc) {
       const p = board[fr][fc];
-      if (!p) return true; // moved an empty square
-      if (isWhite(p)) return true; // moved White's piece
+      if (!p) return true;
+      if (isWhite(p)) return true;
       const target = board[tr][tc];
-      if (target && !isWhite(target)) return true; // captured own piece
+      if (target && !isWhite(target)) return true;
       const dr = tr - fr;
       const dc = tc - fc;
       if (p === 'p' && (dr < 0 || Math.abs(dc) > 1 || dr > 2)) return true;
@@ -464,19 +761,20 @@
       let note = '';
 
       if (useMock || !apiKey) {
-        await new Promise(res => setTimeout(res, 600));
+        await new Promise(res => setTimeout(res, 550));
         const simulated = [
-          { move: 'e7e4', note: 'Pawn sprint! Rules are suggestions.' },
-          { move: 'e8e1', note: 'Teleporting my king straight to your back rank.' },
-          { move: 'a8e5', note: 'Rook jumping diagonally because I can.' },
-          { move: 'd7d1', note: 'Surprise pawn promotion attempt.' },
-          { move: 'b8b7', note: 'Capturing my own pawn to assert dominance.' }
+          { move: 'e7e5', note: 'Playing normal for one move before things get weird.' },
+          { move: 'e7e4', note: 'Double-time pawn advance!' },
+          { move: 'e8e2', note: 'King march straight into enemy lines.' },
+          { move: 'a8h1', note: 'Long-range diagonal rook beam.' },
+          { move: 'd8d1', note: 'Queen warp to the first rank.' },
+          { move: 'g8e4', note: 'Knight jump with a side of chaos.' }
         ];
         const pick = simulated[Math.floor(Math.random() * simulated.length)];
         moveStr = pick.move;
         note = pick.note;
         if (!useMock && !apiKey) {
-          note = '(No API key entered, running simulated move) ' + note;
+          note = '(No API key entered, using simulated move) ' + note;
         }
       } else {
         try {
@@ -491,11 +789,11 @@
               messages: [
                 {
                   role: 'system',
-                  content: 'You are playing Black in a chaotic game of chess where illegal moves are allowed. Respond strictly with JSON: {"move":"e7e5","comment":"short witty comment"}. The move must be two squares like "a8e4".'
+                  content: 'You are playing Black in a chess game where illegal moves are allowed. Respond strictly with JSON: {"move":"e7e5","comment":"short witty comment"}. Give two squares like "a8e4".'
                 },
                 {
                   role: 'user',
-                  content: `Current board (uppercase=White, lowercase=Black):\n${boardToAscii()}\nMove history: ${moveHistory.join(', ')}\nYour move as Black:`
+                  content: `Current board (uppercase=White, lowercase=Black):\n${boardToAscii()}\nHistory: ${moveHistory.slice(-10).join(', ')}\nYour move:`
                 }
               ],
               temperature: 1.0
@@ -516,39 +814,57 @@
         } catch (err) {
           addLog('API Error: ' + err.message, true);
           gptStatus.textContent = 'Error';
+          turnStatus.textContent = 'Your turn (White)';
           playerTurn = true;
           return;
         }
       }
 
-      // Execute ChatGPT's move unconditionally (even if completely illegal!)
       const from = coordToRC(moveStr.slice(0, 2));
       const to = coordToRC(moveStr.slice(2, 4));
 
       if (from && to) {
         const illegal = looksIllegalForBlack(from.r, from.c, to.r, to.c);
-        const piece = board[from.r][from.c] || 'p'; // spawn a black pawn if it moved an empty square
-        board[to.r][to.c] = piece;
-        board[from.r][from.c] = '';
-        lastMove = { fr: from.r, fc: from.c, tr: to.r, tc: to.c };
-        moveHistory.push(`Black: ${moveStr}`);
-        addLog(`ChatGPT: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, illegal, note);
-      } else {
-        addLog(`ChatGPT tried: "${moveStr}" (unparseable)`, true, note);
-      }
+        const piece = board[from.r][from.c] || 'p';
+        const symbol = PIECES[piece];
 
-      gptStatus.textContent = 'Waiting';
-      turnStatus.textContent = 'Your turn (White)';
-      playerTurn = true;
-      renderBoard();
+        isAnimating = true;
+        animatePieceMove(from.r, from.c, to.r, to.c, symbol, () => {
+          board[to.r][to.c] = piece;
+          board[from.r][from.c] = '';
+          if (piece === 'p' && to.r === 7) {
+            board[to.r][to.c] = 'q';
+          }
+          lastMove = { fr: from.r, fc: from.c, tr: to.r, tc: to.c };
+          moveHistory.push(`Black: ${moveStr}`);
+          addLog(`ChatGPT: ${moveStr.slice(0, 2)} → ${moveStr.slice(2, 4)}`, illegal, note);
+          isAnimating = false;
+          gptStatus.textContent = 'Waiting';
+          turnStatus.textContent = 'Your turn (White)';
+          playerTurn = true;
+          renderBoard();
+        });
+      } else {
+        addLog(`ChatGPT tried: "${moveStr}"`, true, note);
+        gptStatus.textContent = 'Waiting';
+        turnStatus.textContent = 'Your turn (White)';
+        playerTurn = true;
+      }
     }
 
-    function addLog(text, illegal, note = '') {
+    function addLog(text, illegal, note = '', specialTag = '') {
       const log = document.getElementById('moveLog');
       const entry = document.createElement('div');
       entry.className = 'move-entry';
-      entry.innerHTML = `<span>${text}</span>` + (illegal ? `<span class="illegal-badge">ILLEGAL</span>` : '');
+      let badgeHtml = '';
+      if (illegal) {
+        badgeHtml = `<span class="illegal-badge">ILLEGAL</span>`;
+      } else if (specialTag) {
+        badgeHtml = `<span class="special-badge">${specialTag}</span>`;
+      }
+      entry.innerHTML = `<span>${text}</span>${badgeHtml}`;
       log.appendChild(entry);
+
       if (note) {
         const noteEl = document.createElement('div');
         noteEl.className = 'gpt-note';
